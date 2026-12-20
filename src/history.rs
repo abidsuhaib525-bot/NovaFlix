@@ -84,10 +84,7 @@ impl WatchHistoryItem {
         let Some(dur) = self.duration_seconds else {
             return false;
         };
-        if dur == 0 || self.progress_seconds >= (dur as f64 * 0.90) as u64 {
-            return false;
-        }
-        true
+        !(dur == 0 || self.progress_seconds >= (dur as f64 * 0.90) as u64)
     }
 
     pub fn progress_percentage(&self) -> Option<f32> {
