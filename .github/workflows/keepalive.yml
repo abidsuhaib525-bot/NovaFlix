@@ -1,12 +1,16 @@
-name: Backend Keepalive
+name: Backend Keepalive (Real Browser Wake-up)
 
-# Optional: only needed on hosts that sleep when idle (e.g. Hugging Face Spaces
-# free CPU, Render free web services). Set the repository variable
-# KEEPALIVE_URL to your deployment's HTTPS origin (no /api suffix), e.g.
-# https://your-space.hf.space — nothing is hardcoded here.
+# Free hosts such as blitz.cloud sleep an app after 30 minutes without a real
+# browser visitor, and requests from scripts or uptime monitors do not wake it.
+# This workflow opens the deployment in headless Chromium on a schedule so the
+# host sees a browser visit, then verifies that /api/health answers 200.
+#
+# Set the repository variable KEEPALIVE_URL to your deployment's HTTPS origin
+# (no /api suffix), for example https://your-app.your-name.prod.page - nothing is
+# hardcoded here.
 on:
   schedule:
-    - cron: '*/14 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,7 +18,7 @@ permissions:
 
 jobs:
   keepalive:
-    name: Ping backend health endpoint
+    name: Wake app with a real browser and verify health
     runs-on: ubuntu-latest
     env:
       KEEPALIVE_URL: ${{ vars.KEEPALIVE_URL }}
@@ -22,17 +26,82 @@ jobs:
       - name: Check configuration
         if: env.KEEPALIVE_URL == ''
         run: echo "KEEPALIVE_URL repository variable is not set; skipping keepalive."
-      - name: Ping /api/health
+
+      - name: Setup Node.js
+        if: env.KEEPALIVE_URL != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Playwright Chromium
         if: env.KEEPALIVE_URL != ''
         run: |
-          url="${KEEPALIVE_URL%/}/api/health"
-          for attempt in 1 2 3; do
-            code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 "$url" || true)
-            echo "attempt $attempt -> $url : HTTP $code"
-            if [ "$code" = "200" ]; then
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "Backend did not return 200 from $url"
-          exit 1
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+
+      - name: Open the app in Chromium and check health
+        if: env.KEEPALIVE_URL != ''
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const { chromium } = require('playwright');
+
+          const base = (process.env.KEEPALIVE_URL || '').trim().replace(/\/+$/, '');
+          const healthUrl = base + '/api/health';
+
+          async function readHealth(page) {
+            return page.evaluate(async (url) => {
+              try {
+                const res = await fetch(url, { cache: 'no-store' });
+                const text = await res.text();
+                let body = null;
+                try { body = JSON.parse(text); } catch {}
+                return { status: res.status, body, text: text.slice(0, 200) };
+              } catch (err) {
+                return { status: 0, error: String(err) };
+              }
+            }, healthUrl);
+          }
+
+          (async () => {
+            const browser = await chromium.launch({ headless: true });
+            try {
+              const context = await browser.newContext({
+                userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                viewport: { width: 1280, height: 720 },
+              });
+              const page = await context.newPage();
+              const response = await page.goto(base + '/', {
+                waitUntil: 'domcontentloaded',
+                timeout: 90000,
+              });
+              console.log('Opened', base + '/ -> HTTP', response ? response.status() : 'no-response');
+
+              let healthy = false;
+              const deadline = Date.now() + 90000;
+              while (Date.now() < deadline) {
+                await page.waitForTimeout(3000);
+                const health = await readHealth(page);
+                console.log('health:', JSON.stringify(health));
+                if (health.status === 200) {
+                  healthy = true;
+                  break;
+                }
+                if (Date.now() + 12000 < deadline) {
+                  await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+                }
+              }
+
+              if (!healthy) {
+                throw new Error('Backend did not answer /api/health with 200 within 90 seconds');
+              }
+              console.log('SUCCESS: real browser visit completed wake-up and health check.');
+            } finally {
+              await browser.close();
+            }
+          })().catch((err) => {
+            console.error('Keepalive failed:', err);
+            process.exit(1);
+          });
+          NODE

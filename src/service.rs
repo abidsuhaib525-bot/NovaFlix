@@ -761,7 +761,15 @@ pub fn ensure_moviebox_subdir(path: &Path) -> PathBuf {
 }
 
 pub fn resolve_download_dir(custom_dir: Option<&Path>) -> PathBuf {
-    if let Some(custom) = custom_dir {
+    // A deployment can pin the download root with MOVIEBOX_DOWNLOAD_DIR so
+    // completed files land on a persistent folder (for example a container
+    // volume) instead of the ephemeral home directory. An explicit setting in
+    // the app's config still wins.
+    let env_dir = std::env::var_os("MOVIEBOX_DOWNLOAD_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let custom = custom_dir.map(Path::to_path_buf).or(env_dir);
+    if let Some(custom) = custom.as_deref() {
         if std::fs::create_dir_all(custom).is_ok() {
             let probe = custom.join(format!(".mb_probe_{}", std::process::id()));
             if std::fs::write(&probe, b"ok").is_ok() {
