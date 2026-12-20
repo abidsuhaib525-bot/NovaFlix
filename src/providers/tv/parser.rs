@@ -156,7 +156,8 @@ impl M3UParser {
                 }
                 let group_title = extract_attr_slice(line, "group-title");
                 if !group_title.is_empty() {
-                    current_channel.group = normalize_group_title(group_title, fallback_group.as_deref());
+                    current_channel.group =
+                        normalize_group_title(group_title, fallback_group.as_deref());
                     if current_channel.country.is_none() {
                         current_channel.country = infer_country_from_text(group_title);
                     }
@@ -210,11 +211,7 @@ impl M3UParser {
 }
 
 pub fn normalize_group_title(group_title: &str, fallback: Option<&str>) -> String {
-    let token = group_title
-        .split(';')
-        .next()
-        .map(str::trim)
-        .unwrap_or("");
+    let token = group_title.split(';').next().map(str::trim).unwrap_or("");
     if !token.is_empty() {
         return clean_category_name(token);
     }
@@ -319,7 +316,10 @@ pub fn infer_country_from_url(url: &str) -> Option<String> {
         }
         return Some(clean_category_name(filename));
     }
-    for code in ["_us.", "_gb.", "_uk.", "_pk.", "_in.", "_ca.", "_au.", "_de.", "_fr.", "_es.", "_it.", "_sa.", "_ae."] {
+    for code in [
+        "_us.", "_gb.", "_uk.", "_pk.", "_in.", "_ca.", "_au.", "_de.", "_fr.", "_es.", "_it.",
+        "_sa.", "_ae.",
+    ] {
         if lower.contains(code) {
             let pure_code = code.trim_matches(|c| c == '_' || c == '.');
             if let Some(full) = country_from_code(pure_code) {
@@ -494,7 +494,10 @@ http://example.com/movie.m3u8
 
     #[test]
     fn test_normalize_group_title_and_infer_category() {
-        assert_eq!(normalize_group_title("Entertainment;Family;General", None), "Entertainment");
+        assert_eq!(
+            normalize_group_title("Entertainment;Family;General", None),
+            "Entertainment"
+        );
         assert_eq!(normalize_group_title("Movies;Series", None), "Movies");
         assert_eq!(normalize_group_title("news;live", None), "News");
         assert_eq!(normalize_group_title("", Some("Animation")), "Animation");

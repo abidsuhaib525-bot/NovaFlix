@@ -79,13 +79,16 @@ pub async fn fetch_segment(
 
     let notify = match cache.begin_fetch(url) {
         Some(FetchClaim::Owner(notify)) => {
-            let _guard = InFlightGuard::new(Arc::clone(&cache), url.to_string(), Arc::clone(&notify));
-            return fetch_chunked(client, session, url).await.map(|(status, ct, data)| {
-                if status.is_success() && !data.is_empty() && data.len() <= MAX_SEGMENT_BYTES {
-                    cache.insert(url.to_string(), ct.clone(), data.clone());
-                }
-                (status, ct, data)
-            });
+            let _guard =
+                InFlightGuard::new(Arc::clone(&cache), url.to_string(), Arc::clone(&notify));
+            return fetch_chunked(client, session, url)
+                .await
+                .map(|(status, ct, data)| {
+                    if status.is_success() && !data.is_empty() && data.len() <= MAX_SEGMENT_BYTES {
+                        cache.insert(url.to_string(), ct.clone(), data.clone());
+                    }
+                    (status, ct, data)
+                });
         }
         Some(FetchClaim::Waiter(notify)) => notify,
         None => return fetch_chunked(client, session, url).await,
@@ -108,7 +111,9 @@ async fn fetch_chunked(
 ) -> Result<(StatusCode, String, Bytes), reqwest::Error> {
     let first_end = DASH_RANGE_CHUNK_BYTES - 1;
     let req = apply_headers(
-        client.get(url).header("Range", format!("bytes=0-{first_end}")),
+        client
+            .get(url)
+            .header("Range", format!("bytes=0-{first_end}")),
         session,
         url,
     );
@@ -253,7 +258,9 @@ pub async fn warmup(session: Arc<PlaybackSession>, client: Client, manifest_url:
         }
 
         // Guess the track layout: MovieBox uses stream 3 for audio.
-        let Some((base_dir, _)) = manifest_url.rsplit_once('/') else { return };
+        let Some((base_dir, _)) = manifest_url.rsplit_once('/') else {
+            return;
+        };
         let vid_id = if rewritten.contains("id=\"0\"") {
             "0"
         } else if rewritten.contains("id=\"1\"") {
@@ -271,9 +278,7 @@ pub async fn warmup(session: Arc<PlaybackSession>, client: Client, manifest_url:
             "chunk-stream3-00001.m4s".to_string(),
         ] {
             let url = format!("{base_dir}/{rel}");
-            if !session.is_host_allowed(&url)
-                || session.segment_cache.contains_or_in_flight(&url)
-            {
+            if !session.is_host_allowed(&url) || session.segment_cache.contains_or_in_flight(&url) {
                 continue;
             }
             let session = Arc::clone(&session);
@@ -397,9 +402,15 @@ pub fn build_response_headers(
     }
 
     // Always ensure Accept-Ranges bytes is present so media players can seek
-    out.insert(reqwest::header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    out.insert(
+        reqwest::header::ACCEPT_RANGES,
+        HeaderValue::from_static("bytes"),
+    );
     // Prevent upstream/tower compression from breaking media byte streams & ranges:
-    out.insert(reqwest::header::CONTENT_ENCODING, HeaderValue::from_static("identity"));
+    out.insert(
+        reqwest::header::CONTENT_ENCODING,
+        HeaderValue::from_static("identity"),
+    );
 
     out
 }
@@ -500,7 +511,11 @@ mod tests {
         // so passing that through fails at the first `appendBuffer` rather than at
         // load time, and blames the segments instead of the response header.
         assert_eq!(
-            chosen("https://c/dash/chunk-stream0-00001.m4s", None, Some("application/octet-stream")),
+            chosen(
+                "https://c/dash/chunk-stream0-00001.m4s",
+                None,
+                Some("application/octet-stream")
+            ),
             "video/iso.segment"
         );
         assert_eq!(
@@ -508,7 +523,11 @@ mod tests {
             "video/iso.segment"
         );
         assert_eq!(
-            chosen("https://c/dash/index.mpd", None, Some("application/octet-stream")),
+            chosen(
+                "https://c/dash/index.mpd",
+                None,
+                Some("application/octet-stream")
+            ),
             "application/dash+xml"
         );
     }
@@ -518,7 +537,11 @@ mod tests {
         // The caller knows where the CDN lies; the path does not know what a
         // `.vtt` holding SubRip text is.
         assert_eq!(
-            chosen("https://c/sub.srt", Some("text/vtt; charset=utf-8"), Some("text/plain")),
+            chosen(
+                "https://c/sub.srt",
+                Some("text/vtt; charset=utf-8"),
+                Some("text/plain")
+            ),
             "text/vtt; charset=utf-8"
         );
     }
@@ -540,7 +563,10 @@ mod tests {
 
     #[test]
     fn matching_ignores_case() {
-        assert_eq!(chosen("https://c/DASH/INDEX.MPD", None, None), "application/dash+xml");
+        assert_eq!(
+            chosen("https://c/DASH/INDEX.MPD", None, None),
+            "application/dash+xml"
+        );
         assert_eq!(
             chosen("https://c/dash/CHUNK-STREAM0-00001.M4S", None, None),
             "video/iso.segment"
@@ -559,9 +585,7 @@ mod tests {
         // stray whitespace is: `HeaderValue::from_str` strips the optional
         // whitespace HTTP allows around a field value, so `" bad "` is a
         // perfectly good header and must not be treated as broken.
-        assert!(
-            choose_content_type("https://c/stream/12345", None, Some("video/mp4\0")).is_none()
-        );
+        assert!(choose_content_type("https://c/stream/12345", None, Some("video/mp4\0")).is_none());
     }
 
     #[test]
@@ -654,10 +678,22 @@ mod tests {
 
     #[test]
     fn subtitle_content_types_are_corrected() {
-        assert_eq!(subtitle_content_type("https://c/a.vtt?x=1"), "text/vtt; charset=utf-8");
-        assert_eq!(subtitle_content_type("https://c/a.SRT"), "text/srt; charset=utf-8");
-        assert_eq!(subtitle_content_type("https://c/a.ass"), "text/x-ssa; charset=utf-8");
-        assert_eq!(subtitle_content_type("https://c/unknown"), "text/srt; charset=utf-8");
+        assert_eq!(
+            subtitle_content_type("https://c/a.vtt?x=1"),
+            "text/vtt; charset=utf-8"
+        );
+        assert_eq!(
+            subtitle_content_type("https://c/a.SRT"),
+            "text/srt; charset=utf-8"
+        );
+        assert_eq!(
+            subtitle_content_type("https://c/a.ass"),
+            "text/x-ssa; charset=utf-8"
+        );
+        assert_eq!(
+            subtitle_content_type("https://c/unknown"),
+            "text/srt; charset=utf-8"
+        );
     }
 
     #[test]
@@ -681,18 +717,23 @@ mod tests {
         // CDN says text/plain; we know it is actually VTT.
         let mut upstream = HeaderMap::new();
         upstream.insert("content-type", "text/plain".parse().unwrap());
-        let out = build_response_headers(&upstream, "https://c/s.vtt", Some("text/vtt; charset=utf-8"));
+        let out = build_response_headers(
+            &upstream,
+            "https://c/s.vtt",
+            Some("text/vtt; charset=utf-8"),
+        );
         assert_eq!(out.get("content-type").unwrap(), "text/vtt; charset=utf-8");
     }
 
     #[tokio::test]
     async fn concurrent_fetches_of_same_segment_hit_upstream_once() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc as StdArc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::net::TcpListener;
 
         let total_size = 240 * 1024usize;
-        let payload: StdArc<Vec<u8>> = StdArc::new((0..total_size).map(|i| (i % 253) as u8).collect());
+        let payload: StdArc<Vec<u8>> =
+            StdArc::new((0..total_size).map(|i| (i % 253) as u8).collect());
         let request_count = StdArc::new(AtomicUsize::new(0));
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -708,7 +749,9 @@ mod tests {
                 let reqs = StdArc::clone(&srv_reqs);
                 tokio::spawn(async move {
                     let mut buf = [0u8; 2048];
-                    let Ok(n) = socket.read(&mut buf).await else { return };
+                    let Ok(n) = socket.read(&mut buf).await else {
+                        return;
+                    };
                     reqs.fetch_add(1, Ordering::Relaxed);
                     let req = String::from_utf8_lossy(&buf[..n]);
                     let range_val = req.lines().find_map(|l| {
@@ -720,7 +763,10 @@ mod tests {
                     let (start, end) = range_val
                         .and_then(|r| {
                             let (s, e) = r.split_once('-')?;
-                            Some((s.parse::<usize>().ok()?, e.parse::<usize>().ok()?.min(total - 1)))
+                            Some((
+                                s.parse::<usize>().ok()?,
+                                e.parse::<usize>().ok()?.min(total - 1),
+                            ))
                         })
                         .unwrap_or((0, total - 1));
                     let slice = &data[start..=end];
@@ -757,7 +803,11 @@ mod tests {
 
         // All three must receive the identical, correctly reassembled payload.
         for data in &results {
-            assert_eq!(data.len(), total_size, "chunked ranges must reassemble fully");
+            assert_eq!(
+                data.len(),
+                total_size,
+                "chunked ranges must reassemble fully"
+            );
             assert_eq!(data.as_ref(), payload.as_slice());
         }
 

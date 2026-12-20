@@ -31,6 +31,10 @@ pub const GLOBAL_CACHE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 /// Size of each parallel range request when assembling a large segment.
 pub const DASH_RANGE_CHUNK_BYTES: usize = 95 * 1024;
 
+// Compile-time guardrails for the memory budgets above.
+const _: () = assert!(MAX_CACHED_SEGMENTS <= 12);
+const _: () = assert!(GLOBAL_CACHE_BUDGET_BYTES <= 128 * 1024 * 1024);
+
 /// Bytes currently held by every live [`SegmentCache`] in the process.
 static GLOBAL_CACHED_BYTES: AtomicUsize = AtomicUsize::new(0);
 
@@ -58,11 +62,19 @@ fn try_reserve_global(n: usize) -> bool {
 
 /// Return `n` bytes to the global tally, saturating at zero.
 fn release_global(n: usize) {
-    let _ = GLOBAL_CACHED_BYTES.try_update(
-        Ordering::AcqRel,
-        Ordering::Relaxed,
-        |current| Some(current.saturating_sub(n)),
-    );
+    let mut current = GLOBAL_CACHED_BYTES.load(Ordering::Relaxed);
+    loop {
+        let next = current.saturating_sub(n);
+        match GLOBAL_CACHED_BYTES.compare_exchange_weak(
+            current,
+            next,
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return,
+            Err(observed) => current = observed,
+        }
+    }
 }
 
 /// Snapshot of the process-wide segment cache usage, for health reporting.
@@ -120,7 +132,9 @@ impl SegmentCache {
     }
 
     pub fn insert(&self, url: String, content_type: String, data: Bytes) {
-        let Ok(mut lock) = self.completed.lock() else { return };
+        let Ok(mut lock) = self.completed.lock() else {
+            return;
+        };
         // Never store a duplicate; the first copy wins.
         if lock.iter().any(|(u, _, _)| u == &url) {
             return;
@@ -255,15 +269,11 @@ mod tests {
         assert_eq!(cache.completed.lock().unwrap().len(), MAX_CACHED_SEGMENTS);
         // Oldest entries were dropped.
         assert!(cache.get("u0").is_none());
-        assert!(cache.get(&format!("u{}", MAX_CACHED_SEGMENTS + 4)).is_some());
-    }
-
-    #[test]
-    fn per_session_limit_is_small_enough_for_a_512mb_box() {
-        // Regression guard: 64 slots x 16 MB x 48 sessions was ~1 GB/session
-        // theoretical worst case on a 512 MB host.
-        assert!(MAX_CACHED_SEGMENTS <= 12);
-        assert!(GLOBAL_CACHE_BUDGET_BYTES <= 128 * 1024 * 1024);
+        assert!(
+            cache
+                .get(&format!("u{}", MAX_CACHED_SEGMENTS + 4))
+                .is_some()
+        );
     }
 
     /// Other tests in this binary touch the process-wide tally concurrently,
@@ -339,7 +349,9 @@ mod tests {
             "first caller must win the fetch"
         );
 
-        let second = cache.begin_fetch("seg").expect("second caller gets a claim");
+        let second = cache
+            .begin_fetch("seg")
+            .expect("second caller gets a claim");
         assert!(
             matches!(second, FetchClaim::Waiter(_)),
             "second caller must wait, not fetch"
@@ -361,7 +373,9 @@ mod tests {
     async fn waiter_is_woken_when_owner_finishes() {
         let cache = Arc::new(SegmentCache::default());
         let claim = cache.begin_fetch("seg").unwrap();
-        let FetchClaim::Owner(notify) = claim else { panic!("expected owner") };
+        let FetchClaim::Owner(notify) = claim else {
+            panic!("expected owner")
+        };
 
         let waiter_cache = Arc::clone(&cache);
         let waiter = tokio::spawn(async move {

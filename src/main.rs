@@ -82,7 +82,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let bound = listener.local_addr()?;
 
-    log::info!("MovieBox {} listening on http://{bound}", env!("CARGO_PKG_VERSION"));
+    log::info!(
+        "MovieBox {} listening on http://{bound}",
+        env!("CARGO_PKG_VERSION")
+    );
 
     if !args.web_root.join("index.html").exists() {
         log::warn!(
@@ -241,7 +244,10 @@ fn default_web_root() -> PathBuf {
         .unwrap_or_else(|| {
             // Nothing found. Return the first candidate anyway so the warning
             // names the location the developer would expect, not an empty list.
-            candidates.into_iter().next().unwrap_or_else(|| PathBuf::from("web/dist"))
+            candidates
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| PathBuf::from("web/dist"))
         })
 }
 
@@ -274,7 +280,9 @@ fn web_root_candidates() -> Vec<PathBuf> {
 
     // Beside the executable: a bundled release build, and `target/<profile>/`,
     // which is three levels below the crate root.
-    if let Some(exe) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from))
+    if let Some(exe) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from))
     {
         push(exe.join("web").join("dist"));
         push(exe.join("dist"));
@@ -381,7 +389,10 @@ mod tests {
 
     #[test]
     fn host_keeps_a_chosen_port() {
-        assert_eq!(args(&["-p", "1234", "--host", "0.0.0.0"]).addr().port(), 1234);
+        assert_eq!(
+            args(&["-p", "1234", "--host", "0.0.0.0"]).addr().port(),
+            1234
+        );
     }
 
     #[test]
@@ -463,7 +474,10 @@ mod tests {
         // True whether or not a build was found -- both branches return a `dist`
         // path, and a bare `web` or `.` would make the warning useless.
         let root = default_web_root();
-        assert_eq!(root.file_name().and_then(|name| name.to_str()), Some("dist"));
+        assert_eq!(
+            root.file_name().and_then(|name| name.to_str()),
+            Some("dist")
+        );
     }
 
     #[test]

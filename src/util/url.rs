@@ -35,7 +35,10 @@ pub fn is_m4s_segment(url: &str) -> bool {
 /// True when the URL points at a subtitle file in a browser-usable format.
 pub fn is_subtitle_url(url: &str) -> bool {
     let clean = clean_path(url).to_ascii_lowercase();
-    clean.ends_with(".vtt") || clean.ends_with(".srt") || clean.ends_with(".ass") || clean.ends_with(".ssa")
+    clean.ends_with(".vtt")
+        || clean.ends_with(".srt")
+        || clean.ends_with(".ass")
+        || clean.ends_with(".ssa")
 }
 
 /// Extract the `host[:port]` authority from a URL.
@@ -57,7 +60,12 @@ pub fn extract_host_authority(url: &str) -> Option<String> {
 
 /// Check if a host authority represents a local, loopback, or private network address.
 pub fn is_private_or_local_host(authority: &str) -> bool {
-    let host = authority.split(':').next().unwrap_or(authority).trim().to_ascii_lowercase();
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or(authority)
+        .trim()
+        .to_ascii_lowercase();
     if host.is_empty()
         || host == "localhost"
         || host.ends_with(".localhost")
@@ -73,11 +81,13 @@ pub fn is_private_or_local_host(authority: &str) -> bool {
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         match ip {
             std::net::IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_broadcast() || v4.is_unspecified()
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_broadcast()
+                    || v4.is_unspecified()
             }
-            std::net::IpAddr::V6(v6) => {
-                v6.is_loopback() || v6.is_unspecified()
-            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
         }
     } else {
         false
@@ -90,9 +100,7 @@ pub fn is_private_or_local_host(authority: &str) -> bool {
 /// (typically the subtitle CDN) get UA + Referer only, because forwarding a
 /// signed token to an unrelated host would leak the session signature.
 pub fn should_forward_header(forward_all: bool, name: &str) -> bool {
-    forward_all
-        || name.eq_ignore_ascii_case("user-agent")
-        || name.eq_ignore_ascii_case("referer")
+    forward_all || name.eq_ignore_ascii_case("user-agent") || name.eq_ignore_ascii_case("referer")
 }
 
 /// Parse a `Range: bytes=a-b` header against a known total size.
@@ -111,7 +119,11 @@ pub fn parse_byte_range_request(header_val: &str, total: usize) -> Option<(usize
     } else {
         end_str.trim().parse::<usize>().ok()?.min(total - 1)
     };
-    if start <= end { Some((start, end)) } else { None }
+    if start <= end {
+        Some((start, end))
+    } else {
+        None
+    }
 }
 
 /// Read the total size out of a `Content-Range: bytes a-b/total` header.
@@ -137,7 +149,9 @@ mod tests {
     #[test]
     fn dash_detection_matches_original_rules() {
         assert!(is_dash_url("https://cdn.example.com/dash/index.mpd"));
-        assert!(is_dash_url("https://cdn.example.com/dash/index.mpd?Policy=abc#sig"));
+        assert!(is_dash_url(
+            "https://cdn.example.com/dash/index.mpd?Policy=abc#sig"
+        ));
         assert!(is_dash_url("https://cdn.example.com/dash/123/index"));
         assert!(!is_dash_url("https://cdn.example.com/video.mp4"));
         assert!(!is_dash_url("not-a-url"));
@@ -186,16 +200,25 @@ mod tests {
     #[test]
     fn byte_ranges_clamp_to_total() {
         assert_eq!(parse_byte_range_request("bytes=0-99", 1000), Some((0, 99)));
-        assert_eq!(parse_byte_range_request("bytes=500-", 1000), Some((500, 999)));
+        assert_eq!(
+            parse_byte_range_request("bytes=500-", 1000),
+            Some((500, 999))
+        );
         // End beyond total is clamped, not rejected.
-        assert_eq!(parse_byte_range_request("bytes=900-5000", 1000), Some((900, 999)));
+        assert_eq!(
+            parse_byte_range_request("bytes=900-5000", 1000),
+            Some((900, 999))
+        );
         assert_eq!(parse_byte_range_request("bytes=1000-", 1000), None);
         assert_eq!(parse_byte_range_request("garbage", 1000), None);
     }
 
     #[test]
     fn content_range_total_extracted() {
-        assert_eq!(parse_content_range_total("bytes 0-95195/204800"), Some(204800));
+        assert_eq!(
+            parse_content_range_total("bytes 0-95195/204800"),
+            Some(204800)
+        );
         assert_eq!(parse_content_range_total("bytes */204800"), Some(204800));
     }
 

@@ -15,7 +15,10 @@ use crate::service::subtitle_extension_from_url;
 ///
 /// e.g. `/api/playback/<sid>/https/cdn.example.com/`
 fn proxy_prefix(proxy_base: &str, host: &str, https: bool) -> String {
-    format!("{proxy_base}/{}/{host}/", if https { "https" } else { "http" })
+    format!(
+        "{proxy_base}/{}/{host}/",
+        if https { "https" } else { "http" }
+    )
 }
 
 /// Remove `<Representation>` blocks whose height exceeds `max_height`.
@@ -33,7 +36,9 @@ pub fn filter_dash_representations(manifest: &str, max_height: u64) -> String {
     while let Some(start_rel) = manifest[cursor..].find("<Representation") {
         let start = cursor + start_rel;
         let rest = &manifest[start..];
-        let Some(tag_end_rel) = rest.find('>') else { break };
+        let Some(tag_end_rel) = rest.find('>') else {
+            break;
+        };
         let tag_content = &rest[..=tag_end_rel];
 
         if tag_content.ends_with("/>") {
@@ -108,7 +113,8 @@ pub fn filter_dash_representations(manifest: &str, max_height: u64) -> String {
 
 /// Build the DASH `AdaptationSet` that exposes the external subtitle track.
 fn subtitle_adaptation_set(sub_url: &str, proxy_base: &str) -> String {
-    let encoded = percent_encoding::utf8_percent_encode(sub_url, percent_encoding::NON_ALPHANUMERIC);
+    let encoded =
+        percent_encoding::utf8_percent_encode(sub_url, percent_encoding::NON_ALPHANUMERIC);
     let sub_proxy_url = format!("{proxy_base}/sub/{encoded}");
 
     let mime = match subtitle_extension_from_url(sub_url) {
@@ -281,9 +287,19 @@ fn rewrite_uri(uri: &str, proxy_base: &str, base_dir: &str) -> String {
         if let Some(host) = crate::util::url::extract_host_authority(uri) {
             return format!(
                 "{proxy_base}/{scheme}/{host}/{path}",
-                scheme = if uri.starts_with("https://") { "https" } else { "http" },
+                scheme = if uri.starts_with("https://") {
+                    "https"
+                } else {
+                    "http"
+                },
                 host = host,
-                path = uri.split_once("://").map(|(_, r)| r).unwrap_or("").split_once('/').map(|(_, p)| p).unwrap_or("")
+                path = uri
+                    .split_once("://")
+                    .map(|(_, r)| r)
+                    .unwrap_or("")
+                    .split_once('/')
+                    .map(|(_, p)| p)
+                    .unwrap_or("")
             );
         }
         return uri.to_string();
@@ -409,7 +425,13 @@ mod tests {
 
     #[test]
     fn dash_rewrite_is_scoped_to_target_host() {
-        let out = rewrite_dash_manifest(MPX, "/api/playback/SID", Some("sacdn.example.com"), None, None);
+        let out = rewrite_dash_manifest(
+            MPX,
+            "/api/playback/SID",
+            Some("sacdn.example.com"),
+            None,
+            None,
+        );
 
         // The XML namespace must survive — an XML round-trip would corrupt it.
         assert!(out.contains("https://standards.iso.org/schema.xsd"));
@@ -444,15 +466,20 @@ mod tests {
 
     /// The shape MovieBox actually ships: a bare brand, which Chromium will
     /// not parse, so Shaka rejects the whole manifest as unsupported.
-    const BARE_BRAND: &str =
-        r#"<MPD><Period><AdaptationSet mimeType="video/mp4" codecs="hev1">
+    const BARE_BRAND: &str = r#"<MPD><Period><AdaptationSet mimeType="video/mp4" codecs="hev1">
     <Representation id="0" bandwidth="489486" width="2160" height="1080">
       <BaseURL>init-stream0.m4s</BaseURL>
     </Representation>
   </AdaptationSet></Period></MPD>"#;
 
     fn dash(manifest: &str) -> String {
-        rewrite_dash_manifest(manifest, "/api/playback/SID", Some("sacdn.example.com"), None, None)
+        rewrite_dash_manifest(
+            manifest,
+            "/api/playback/SID",
+            Some("sacdn.example.com"),
+            None,
+            None,
+        )
     }
 
     #[test]
@@ -521,7 +548,10 @@ mod tests {
         // Injected before the closing Period tag.
         let sub_pos = out.find("contentType=\"text\"").unwrap();
         let period_end = out.find("</Period>").unwrap();
-        assert!(sub_pos < period_end, "subtitle set must live inside <Period>");
+        assert!(
+            sub_pos < period_end,
+            "subtitle set must live inside <Period>"
+        );
     }
 
     #[test]
@@ -636,7 +666,14 @@ mod tests {
     #[test]
     fn hls_leaves_data_uris_alone() {
         let playlist = "#EXTM3U\n#EXT-X-MAP:URI=\"data:application/octet-stream;base64,AAAA\"\n";
-        let out = rewrite_hls_playlist(playlist, "/api/playback/SID", "https://c.example.com/i.m3u8");
-        assert!(out.contains("data:application/octet-stream"), "inline data must not be proxied");
+        let out = rewrite_hls_playlist(
+            playlist,
+            "/api/playback/SID",
+            "https://c.example.com/i.m3u8",
+        );
+        assert!(
+            out.contains("data:application/octet-stream"),
+            "inline data must not be proxied"
+        );
     }
 }

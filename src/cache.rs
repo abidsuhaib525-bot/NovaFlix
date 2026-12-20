@@ -510,8 +510,7 @@ const IMAGE_CACHE_MAX_BYTES: u64 = 192 * 1024 * 1024;
 /// Minimum gap between poster-directory scans triggered by writes, so a burst
 /// of poster fetches does not rescan the whole directory for every image.
 const IMAGE_CACHE_TRIM_INTERVAL_SECS: u64 = 5 * 60;
-static LAST_IMAGE_TRIM_UNIX: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static LAST_IMAGE_TRIM_UNIX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn unix_secs_now() -> u64 {
     std::time::SystemTime::now()
@@ -536,7 +535,9 @@ fn trim_image_dir(images_dir: &Path, max_files: usize, max_bytes: u64, expiry_se
         if !metadata.is_file() {
             continue;
         }
-        let modified = metadata.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let modified = metadata
+            .modified()
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
         let age = now.duration_since(modified).unwrap_or_default().as_secs();
         if age > expiry_secs {
             let _ = resilient_remove_file(&path);
@@ -835,7 +836,9 @@ pub fn clean_old_cache_background() {
                                     meta_max_age
                                 };
                                 if let Ok(modified) = metadata.modified()
-                                    && modified.elapsed().is_ok_and(|elapsed| elapsed.as_secs() > max_age)
+                                    && modified
+                                        .elapsed()
+                                        .is_ok_and(|elapsed| elapsed.as_secs() > max_age)
                                 {
                                     let _ = fs::remove_file(entry.path());
                                 }
@@ -1097,7 +1100,10 @@ mod tests {
             .map(|e| (1, e.metadata().map(|m| m.len()).unwrap_or(0)))
             .fold((0, 0), |(c, b), (dc, db)| (c + dc, b + db));
         assert!(count >= 1, "newest poster should survive");
-        assert!(bytes <= 250, "poster cache bytes {bytes} exceeded budget 250");
+        assert!(
+            bytes <= 250,
+            "poster cache bytes {bytes} exceeded budget 250"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

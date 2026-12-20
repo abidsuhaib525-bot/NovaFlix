@@ -124,7 +124,11 @@ impl MovieBoxClient {
     async fn fetch_fresh_session(&self) -> Result<MovieBoxSession, ScraperError> {
         // Upstream automatically issues a fresh x-user token on tab-operating GET requests
         let tab_path = "/wefeed-mobile-bff/tab-operating?page=1&tabId=1";
-        if self.request_hosts("GET", tab_path, None, None).await.is_ok() {
+        if self
+            .request_hosts("GET", tab_path, None, None)
+            .await
+            .is_ok()
+        {
             if let Some(session) = self
                 .session
                 .read()

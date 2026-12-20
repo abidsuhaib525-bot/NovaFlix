@@ -10,8 +10,8 @@
 //! the SSRF guard — without it, `/api/playback/{sid}/...` would be an open
 //! proxy that any browser script could aim at the server's LAN.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -162,7 +162,8 @@ impl PlaybackSession {
             return true;
         }
         self.subtitles.iter().any(|sub| {
-            crate::util::url::extract_host_authority(&sub.url).as_deref() == Some(extracted.as_str())
+            crate::util::url::extract_host_authority(&sub.url).as_deref()
+                == Some(extracted.as_str())
         })
     }
 
@@ -200,7 +201,9 @@ impl SessionRegistry {
         self.reap_expired();
 
         while self.sessions.len() >= SOFT_SESSION_LIMIT {
-            let Some(victim) = self.oldest_session_id() else { break };
+            let Some(victim) = self.oldest_session_id() else {
+                break;
+            };
             self.sessions.remove(&victim);
             log::debug!("playback session {victim} evicted (session limit)");
         }
@@ -361,7 +364,8 @@ mod tests {
     #[test]
     fn registry_inserts_gets_and_removes() {
         let reg = SessionRegistry::new();
-        let session = PlaybackSession::from_source(&source("https://a.example.com/x.mpd", None)).unwrap();
+        let session =
+            PlaybackSession::from_source(&source("https://a.example.com/x.mpd", None)).unwrap();
         let id = session.id.clone();
 
         assert!(reg.is_empty());
@@ -392,14 +396,19 @@ mod tests {
     #[test]
     fn idle_sessions_past_ttl_are_reaped() {
         let reg = SessionRegistry::new();
-        let session = PlaybackSession::from_source(&source("https://a.example.com/x.mpd", None)).unwrap();
+        let session =
+            PlaybackSession::from_source(&source("https://a.example.com/x.mpd", None)).unwrap();
         let id = session.id.clone();
         // Simulate a session untouched for longer than the TTL.
-        *session.last_activity.lock().unwrap() = Instant::now() - SESSION_IDLE_TTL - Duration::from_secs(1);
+        *session.last_activity.lock().unwrap() =
+            Instant::now() - SESSION_IDLE_TTL - Duration::from_secs(1);
         reg.insert(session);
         assert_eq!(reg.len(), 1);
         reg.reap_expired();
-        assert!(reg.get(&id).is_none(), "idle session must release its caches");
+        assert!(
+            reg.get(&id).is_none(),
+            "idle session must release its caches"
+        );
     }
 
     #[test]

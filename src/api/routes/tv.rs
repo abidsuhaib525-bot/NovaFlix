@@ -4,19 +4,19 @@
 //! grouped because they are both "extra content sources" rather than part of the
 //! movie catalogue path.
 
+use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use crate::api::error::{ApiError, ApiResult};
 use crate::api::response::Ack;
 use crate::api::state::AppState;
-use crate::providers::addons::models::InstalledAddon;
 use crate::providers::addons::AddonClient;
+use crate::providers::addons::models::InstalledAddon;
 use crate::providers::models::CatalogItem;
 use crate::providers::tv::models::Channel;
 use crate::providers::tv::parser::M3UParser;
@@ -32,7 +32,10 @@ pub fn router() -> axum::Router<AppState> {
         .route("/tv/playlists", get(list_playlists).post(add_playlist))
         .route("/tv/playlists/{index}", delete(remove_playlist))
         .route("/tv/channels", get(get_channels))
-        .route("/tv/stream", get(proxy_tv_stream).options(tv_stream_options))
+        .route(
+            "/tv/stream",
+            get(proxy_tv_stream).options(tv_stream_options),
+        )
         .route("/tv/refresh", post(refresh_channels))
         .route("/addons", get(list_addons).post(install_addon))
         .route("/addons/catalog", get(addon_catalog))
@@ -80,7 +83,12 @@ async fn load_tv_settings(state: &AppState) -> TvSettings {
 async fn list_playlists(State(state): State<AppState>) -> Json<Vec<String>> {
     let settings = load_tv_settings(&state).await;
     if settings.playlists.is_empty() {
-        Json(DEFAULT_IPTV_PLAYLISTS.iter().map(|s| s.to_string()).collect())
+        Json(
+            DEFAULT_IPTV_PLAYLISTS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        )
     } else {
         Json(settings.playlists)
     }
@@ -115,7 +123,9 @@ async fn add_playlist(
 
     let mut settings = load_tv_settings(&state).await;
     if settings.playlists.iter().any(|existing| existing == source) {
-        return Err(ApiError::BadRequest("That playlist is already added".into()));
+        return Err(ApiError::BadRequest(
+            "That playlist is already added".into(),
+        ));
     }
     settings.playlists.push(source.to_string());
 
@@ -186,7 +196,7 @@ async fn get_channels(
     let sources: Vec<&str> = match query.playlist.as_deref().map(str::trim) {
         // An empty `?playlist=` means "no filter", not "the playlist named ''".
         Some(wanted) if !wanted.is_empty() => {
-            if !effective_playlists.iter().any(|&url| url == wanted) {
+            if !effective_playlists.contains(&wanted) {
                 return Err(ApiError::NotFound("Unknown playlist".into()));
             }
             vec![wanted]
@@ -274,9 +284,18 @@ async fn tv_stream_options() -> Response {
     let mut response = Response::new(Body::empty());
     *response.status_mut() = StatusCode::OK;
     let h = response.headers_mut();
-    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, HEAD, OPTIONS"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*"));
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, OPTIONS"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("*"),
+    );
     response
 }
 
@@ -290,17 +309,27 @@ pub async fn proxy_tv_stream(
     Query(query): Query<TvStreamQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(target_url) = query.url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+    let Some(target_url) = query
+        .url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
         let mut r = Response::new(Body::from("`url` query parameter is required"));
         *r.status_mut() = StatusCode::BAD_REQUEST;
-        r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        r.headers_mut().insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
         return r;
     };
 
     if !crate::net::is_http_url(&target_url) {
         let mut r = Response::new(Body::from("`url` must be an absolute http(s) URL"));
         *r.status_mut() = StatusCode::BAD_REQUEST;
-        r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        r.headers_mut().insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
         return r;
     }
 
@@ -308,16 +337,24 @@ pub async fn proxy_tv_stream(
         if crate::util::url::is_private_or_local_host(&host) {
             let mut r = Response::new(Body::from("Access to private hosts is forbidden"));
             *r.status_mut() = StatusCode::FORBIDDEN;
-            r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+            r.headers_mut().insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            );
             return r;
         }
     }
 
-    let referer = crate::util::url::extract_host_authority(&target_url)
-        .map(|h| format!("https://{h}/"));
+    let referer =
+        crate::util::url::extract_host_authority(&target_url).map(|h| format!("https://{h}/"));
 
-    let mut req = state.http.get(&target_url)
-        .header(reqwest::header::USER_AGENT, crate::net::DEFAULT_BROWSER_USER_AGENT)
+    let mut req = state
+        .http
+        .get(&target_url)
+        .header(
+            reqwest::header::USER_AGENT,
+            crate::net::DEFAULT_BROWSER_USER_AGENT,
+        )
         .header(reqwest::header::ACCEPT, "*/*");
 
     if let Some(ref_url) = referer {
@@ -337,7 +374,10 @@ pub async fn proxy_tv_stream(
             );
             let mut r = Response::new(Body::from(format!("Upstream fetch failed: {err}")));
             *r.status_mut() = StatusCode::BAD_GATEWAY;
-            r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+            r.headers_mut().insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            );
             return r;
         }
     };
@@ -346,7 +386,10 @@ pub async fn proxy_tv_stream(
     if !status.is_success() && status != StatusCode::PARTIAL_CONTENT {
         let mut r = Response::new(Body::from(format!("Upstream returned {}", status.as_u16())));
         *r.status_mut() = status;
-        r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        r.headers_mut().insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
         return r;
     }
 
@@ -369,7 +412,10 @@ pub async fn proxy_tv_stream(
         let Ok(bytes) = res.bytes().await else {
             let mut r = Response::new(Body::from("Failed to read M3U8 body"));
             *r.status_mut() = StatusCode::BAD_GATEWAY;
-            r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+            r.headers_mut().insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            );
             return r;
         };
 
@@ -378,11 +424,26 @@ pub async fn proxy_tv_stream(
         let mut response = Response::new(Body::from(rewritten));
         *response.status_mut() = StatusCode::OK;
         let h = response.headers_mut();
-        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/vnd.apple.mpegurl"));
-        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-        h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, HEAD, OPTIONS"));
-        h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*"));
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-store, must-revalidate"));
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/vnd.apple.mpegurl"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, HEAD, OPTIONS"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("*"),
+        );
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+        );
         return response;
     }
 
@@ -390,9 +451,18 @@ pub async fn proxy_tv_stream(
     let mut response = Response::new(Body::from_stream(res.bytes_stream()));
     *response.status_mut() = status;
     let h = response.headers_mut();
-    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, HEAD, OPTIONS"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*"));
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, OPTIONS"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("*"),
+    );
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
 
     if let Some(ct) = upstream_headers.get(header::CONTENT_TYPE) {
@@ -449,7 +519,10 @@ fn rewrite_tv_tag(line: &str, final_url: &str) -> String {
             let resolved = resolve_relative_url(final_url, original_uri);
             let proxied = format!(
                 "/api/tv/stream?url={}",
-                percent_encoding::utf8_percent_encode(&resolved, percent_encoding::NON_ALPHANUMERIC)
+                percent_encoding::utf8_percent_encode(
+                    &resolved,
+                    percent_encoding::NON_ALPHANUMERIC
+                )
             );
             let mut result = String::with_capacity(line.len() + proxied.len());
             result.push_str(&line[..value_start]);
@@ -695,7 +768,11 @@ async fn toggle_addon(
 
     log::info!(
         "addon {name} {}",
-        if request.enabled { "enabled" } else { "disabled" }
+        if request.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        }
     );
     Ok(Json(Ack::new()))
 }
@@ -737,11 +814,17 @@ mod tests {
             "https://cdn.example.com/hls/stream1.m3u8"
         );
         assert_eq!(
-            resolve_relative_url("https://cdn.example.com/hls/master.m3u8", "/other/stream2.m3u8"),
+            resolve_relative_url(
+                "https://cdn.example.com/hls/master.m3u8",
+                "/other/stream2.m3u8"
+            ),
             "https://cdn.example.com/other/stream2.m3u8"
         );
         assert_eq!(
-            resolve_relative_url("https://cdn.example.com/hls/master.m3u8", "https://other.com/seg.ts"),
+            resolve_relative_url(
+                "https://cdn.example.com/hls/master.m3u8",
+                "https://other.com/seg.ts"
+            ),
             "https://other.com/seg.ts"
         );
     }

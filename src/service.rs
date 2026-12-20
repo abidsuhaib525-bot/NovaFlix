@@ -10,6 +10,22 @@ use crate::providers::fourkhdhub::FourKHdHubClient;
 use crate::providers::models::{CatalogItem, MediaDetails, ProviderError, ProviderKind};
 use crate::providers::moviebox::client::MovieBoxClient;
 
+/// In-memory homepage cache: `(tab, page) -> (fetched_at, (items, metrics))`.
+type HomepageCache = Arc<
+    tokio::sync::RwLock<
+        std::collections::HashMap<
+            (String, usize),
+            (
+                std::time::Instant,
+                (
+                    Vec<CatalogItem>,
+                    std::collections::HashMap<String, BrowseMetrics>,
+                ),
+            ),
+        >,
+    >,
+>;
+
 #[derive(Clone)]
 pub struct MovieBoxService {
     pub client: MovieBoxClient,
@@ -19,7 +35,7 @@ pub struct MovieBoxService {
     pub addon_client: crate::providers::addons::AddonClient,
     pub dramachi_client: crate::providers::dramachi::DramachiClient,
     pub http_client: reqwest::Client,
-    pub homepage_cache: Arc<tokio::sync::RwLock<std::collections::HashMap<(String, usize), (std::time::Instant, (Vec<CatalogItem>, std::collections::HashMap<String, BrowseMetrics>))>>>,
+    pub homepage_cache: HomepageCache,
 }
 
 impl Default for MovieBoxService {
@@ -177,23 +193,38 @@ impl MovieBoxService {
         episode: usize,
     ) -> Result<Vec<crate::providers::models::Release>, ProviderError> {
         match provider {
-            ProviderKind::MovieBox => self.moviebox_episode_streams(subject_id, season, episode).await,
-            ProviderKind::FourKHdHub => ReleaseProvider::episode_streams(
-                self.fourk_client
-                    .as_ref()
-                    .ok_or_else(|| ProviderError::Unavailable("4KHDHub is unavailable".into()))?,
-                subject_id,
-                season,
-                episode,
-            )
-            .await,
-            ProviderKind::BdixCircleFtp => {
-                ReleaseProvider::episode_streams(&self.circleftp_client, subject_id, season, episode)
+            ProviderKind::MovieBox => {
+                self.moviebox_episode_streams(subject_id, season, episode)
                     .await
             }
+            ProviderKind::FourKHdHub => {
+                ReleaseProvider::episode_streams(
+                    self.fourk_client.as_ref().ok_or_else(|| {
+                        ProviderError::Unavailable("4KHDHub is unavailable".into())
+                    })?,
+                    subject_id,
+                    season,
+                    episode,
+                )
+                .await
+            }
+            ProviderKind::BdixCircleFtp => {
+                ReleaseProvider::episode_streams(
+                    &self.circleftp_client,
+                    subject_id,
+                    season,
+                    episode,
+                )
+                .await
+            }
             ProviderKind::BdixDhakaFlix => {
-                ReleaseProvider::episode_streams(&self.dhakaflix_client, subject_id, season, episode)
-                    .await
+                ReleaseProvider::episode_streams(
+                    &self.dhakaflix_client,
+                    subject_id,
+                    season,
+                    episode,
+                )
+                .await
             }
             ProviderKind::Dramachi => {
                 ReleaseProvider::episode_streams(&self.dramachi_client, subject_id, season, episode)
@@ -202,7 +233,9 @@ impl MovieBoxService {
             // Addons have no single backing client: a Stremio-style id is
             // offered by whichever installed addons claim that prefix, so all
             // of them are asked and the results merged.
-            ProviderKind::Addons => Ok(self.addon_episode_streams(subject_id, season, episode).await),
+            ProviderKind::Addons => Ok(self
+                .addon_episode_streams(subject_id, season, episode)
+                .await),
         }
     }
 
@@ -231,12 +264,16 @@ impl MovieBoxService {
             // return their whole catalogue under our id.
             if addon_id.is_empty()
                 && !addon.id_prefixes.is_empty()
-                && !addon.id_prefixes.iter().any(|p| kind.starts_with(p.as_str()))
+                && !addon
+                    .id_prefixes
+                    .iter()
+                    .any(|p| kind.starts_with(p.as_str()))
             {
                 continue;
             }
 
-            let base = crate::providers::addons::client::AddonClient::base_addon_url(&addon.manifest_url);
+            let base =
+                crate::providers::addons::client::AddonClient::base_addon_url(&addon.manifest_url);
             let Ok(items) = self
                 .addon_client
                 .fetch_streams(&base, &kind, &clean_id)
@@ -271,7 +308,10 @@ impl MovieBoxService {
         episode: usize,
     ) -> Result<Vec<crate::providers::models::Release>, ProviderError> {
         use crate::providers::ReleaseProvider;
-        let releases = self.client.episode_streams(subject_id, season, episode).await?;
+        let releases = self
+            .client
+            .episode_streams(subject_id, season, episode)
+            .await?;
         if !releases.is_empty() {
             return Ok(releases);
         }
@@ -284,8 +324,10 @@ impl MovieBoxService {
             {
                 for sibling_id in media_details.sibling_ids() {
                     if sibling_id != subject_id {
-                        if let Ok(fallback) =
-                            self.client.episode_streams(&sibling_id, season, episode).await
+                        if let Ok(fallback) = self
+                            .client
+                            .episode_streams(&sibling_id, season, episode)
+                            .await
                         {
                             if !fallback.is_empty() {
                                 return Ok(fallback);
@@ -310,14 +352,13 @@ impl MovieBoxService {
         max_height: Option<u64>,
         subtitle: Option<String>,
     ) -> Result<crate::providers::models::PlaybackSource, ProviderError> {
-        let mut source =
-            crate::providers::addons::adapter::release_to_playback_source(release)
-                .ok_or_else(|| {
-                    ProviderError::Unavailable(format!(
-                        "`{}` has no playable mirror right now",
-                        release.filename
-                    ))
-                })?;
+        let mut source = crate::providers::addons::adapter::release_to_playback_source(release)
+            .ok_or_else(|| {
+                ProviderError::Unavailable(format!(
+                    "`{}` has no playable mirror right now",
+                    release.filename
+                ))
+            })?;
 
         if let Some(height) = max_height.filter(|&h| h > 0) {
             source.max_height = Some(height);
@@ -353,7 +394,8 @@ impl MovieBoxService {
         let payload_res = self.client.get_homepage(tab_id, page).await;
         match payload_res {
             Ok(payload) => {
-                let data = crate::providers::moviebox::adapt::moviebox_homepage_json_to_catalog(&payload);
+                let data =
+                    crate::providers::moviebox::adapt::moviebox_homepage_json_to_catalog(&payload);
                 let mut cache = self.homepage_cache.write().await;
                 cache.insert(key, (std::time::Instant::now(), data.clone()));
                 Ok(data)
@@ -361,7 +403,9 @@ impl MovieBoxService {
             Err(e) => {
                 let cache = self.homepage_cache.read().await;
                 if let Some((_, data)) = cache.get(&key) {
-                    log::warn!("upstream homepage({tab_id}, {page}) failed ({e}); using stale cached catalog");
+                    log::warn!(
+                        "upstream homepage({tab_id}, {page}) failed ({e}); using stale cached catalog"
+                    );
                     return Ok(data.clone());
                 }
                 Err(e.to_string())

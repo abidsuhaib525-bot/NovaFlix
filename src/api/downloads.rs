@@ -13,14 +13,14 @@
 //! files, which resuming deliberately does not.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::download::{download_with_headers, DownloadOutcome};
+use crate::download::{DownloadOutcome, download_with_headers};
 
 /// Tasks retained after completion, so the UI can show what finished.
 const MAX_RETAINED_TASKS: usize = 200;
@@ -30,6 +30,9 @@ const PROGRESS_CHANNEL_CAPACITY: usize = 256;
 /// soon as a slot frees. Each transfer can fan out into several range workers,
 /// so leaving this small is what keeps a 512 MB host stable.
 const MAX_CONCURRENT_DOWNLOADS: usize = 2;
+
+// Compile-time guardrail for the 512 MB host budget.
+const _: () = assert!(MAX_CONCURRENT_DOWNLOADS <= 2);
 
 /// The API-visible state of one download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,7 +142,9 @@ impl DownloadManager {
             .build()
             .unwrap_or_else(|err| {
                 log::warn!("failed to build shared download client: {err}");
-                crate::net::http_client_builder_base().build().unwrap_or_default()
+                crate::net::http_client_builder_base()
+                    .build()
+                    .unwrap_or_default()
             });
         Self {
             tasks: DashMap::new(),
@@ -259,7 +264,8 @@ impl DownloadManager {
             }
         }
         let client = self.client.clone();
-        self.run(id, client, url, headers, destination, cancel).await;
+        self.run(id, client, url, headers, destination, cancel)
+            .await;
     }
 
     /// The transfer loop for one task.
@@ -310,15 +316,21 @@ impl DownloadManager {
 
         let is_adaptive = crate::api::routes::downloads::is_adaptive_source_url(&url);
         let result = if is_adaptive {
-            crate::download::download_adaptive(&url, &headers, &destination, cancel.clone(), |progress| {
-                reporter(
-                    progress.downloaded,
-                    progress.total,
-                    progress.percent,
-                    progress.bytes_per_second,
-                    &mut last_emit,
-                );
-            })
+            crate::download::download_adaptive(
+                &url,
+                &headers,
+                &destination,
+                cancel.clone(),
+                |progress| {
+                    reporter(
+                        progress.downloaded,
+                        progress.total,
+                        progress.percent,
+                        progress.bytes_per_second,
+                        &mut last_emit,
+                    );
+                },
+            )
             .await
         } else {
             download_with_headers(
@@ -432,11 +444,7 @@ impl DownloadManager {
     /// The `.part` file is left in place, which is what lets
     /// [`crate::download::download`] continue from the byte it stopped at
     /// rather than starting over.
-    pub fn enqueue_resumed(
-        self: &Arc<Self>,
-        id: &str,
-        target: ResumeTarget,
-    ) -> bool {
+    pub fn enqueue_resumed(self: &Arc<Self>, id: &str, target: ResumeTarget) -> bool {
         if !self.tasks.contains_key(id) {
             return false;
         }
@@ -704,7 +712,10 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             handle: None,
         };
-        assert!(task.view().progress.is_none(), "unknown size -> no percentage");
+        assert!(
+            task.view().progress.is_none(),
+            "unknown size -> no percentage"
+        );
     }
 
     #[test]
@@ -714,7 +725,10 @@ mod tests {
         // The queue marked the task cancelled; the loop must keep that even
         // though the downloader reports a pause-shaped outcome.
         assert_eq!(
-            terminal_state(TaskState::Cancelled, &DownloadOutcome::Paused { bytes: 100 }),
+            terminal_state(
+                TaskState::Cancelled,
+                &DownloadOutcome::Paused { bytes: 100 }
+            ),
             TaskState::Cancelled
         );
         assert_eq!(
@@ -722,7 +736,10 @@ mod tests {
             TaskState::Paused
         );
         assert_eq!(
-            terminal_state(TaskState::Running, &DownloadOutcome::Completed { bytes: 100 }),
+            terminal_state(
+                TaskState::Running,
+                &DownloadOutcome::Completed { bytes: 100 }
+            ),
             TaskState::Completed
         );
     }
@@ -827,8 +844,10 @@ mod tests {
 
     #[test]
     fn download_concurrency_is_bounded_for_a_512mb_host() {
-        assert!(MAX_CONCURRENT_DOWNLOADS <= 2);
         let mgr = DownloadManager::new();
-        assert_eq!(mgr.concurrency.available_permits(), MAX_CONCURRENT_DOWNLOADS);
+        assert_eq!(
+            mgr.concurrency.available_permits(),
+            MAX_CONCURRENT_DOWNLOADS
+        );
     }
 }

@@ -1,7 +1,7 @@
 //! The persistence contracts.
 
 use async_trait::async_trait;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::favorites::FavoriteItem;
 use crate::history::WatchHistoryItem;
@@ -88,5 +88,6 @@ pub trait Store: Library + SettingsStore {
     ///
     /// T must be Sync because the future borrows it across an await;
     /// ?Sized lets callers pass dyn Trait values without boxing.
-    async fn save_doc<T: Serialize + Sync + ?Sized>(&self, key: &str, value: &T) -> StoreResult<()>;
+    async fn save_doc<T: Serialize + Sync + ?Sized>(&self, key: &str, value: &T)
+    -> StoreResult<()>;
 }

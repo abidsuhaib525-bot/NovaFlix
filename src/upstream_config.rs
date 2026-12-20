@@ -66,14 +66,19 @@ impl MovieBoxUpstream {
             if !(trimmed.starts_with("https://") || trimmed.starts_with("http://"))
                 || trimmed.trim_end_matches('/').len() <= "https://".len()
             {
-                return Err(format!("moviebox.mobile_hosts contains an invalid URL: {host:?}"));
+                return Err(format!(
+                    "moviebox.mobile_hosts contains an invalid URL: {host:?}"
+                ));
             }
         }
         if hex_to_bytes(&self.mobile_secret_hex).is_empty() {
             return Err("moviebox.mobile_secret_hex must be non-empty hex".to_string());
         }
         if self.client_build_cert_sha256.len() != 64
-            || !self.client_build_cert_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            || !self
+                .client_build_cert_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
         {
             return Err("moviebox.client_build_cert_sha256 must be 64 hex characters".to_string());
         }
@@ -269,6 +274,9 @@ mod tests {
     fn partial_json_keeps_defaults() {
         let parsed = parse_config(r#"{"moviebox":{"mobile_secret_hex":"abcd"}}"#).unwrap();
         assert_eq!(parsed.moviebox.mobile_secret_hex, "abcd");
-        assert_eq!(parsed.moviebox.mobile_hosts, MovieBoxUpstream::default().mobile_hosts);
+        assert_eq!(
+            parsed.moviebox.mobile_hosts,
+            MovieBoxUpstream::default().mobile_hosts
+        );
     }
 }

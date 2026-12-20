@@ -3,19 +3,19 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use axum::Json;
 use axum::body::Body;
 use axum::extract::{Query, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use crate::api::error::ApiResult;
 use crate::api::response::Ack;
 use crate::api::state::AppState;
-use crate::store::{SettingsStore, Store};
 use crate::providers::models::ProviderKind;
+use crate::store::{SettingsStore, Store};
 
 /// Route table for this module.
 pub fn router() -> axum::Router<AppState> {
@@ -62,9 +62,7 @@ pub struct ToggleProvider {
 }
 
 /// Turn a provider on or off, persisting the change.
-async fn set_provider_enabled(
-    Json(request): Json<ToggleProvider>,
-) -> ApiResult<Json<Ack>> {
+async fn set_provider_enabled(Json(request): Json<ToggleProvider>) -> ApiResult<Json<Ack>> {
     let mut config = crate::config::load();
 
     match request.kind {
@@ -77,7 +75,15 @@ async fn set_provider_enabled(
     }
 
     crate::config::save(&config);
-    log::info!("{} {}", if request.enabled { "enabled" } else { "disabled" }, request.kind);
+    log::info!(
+        "{} {}",
+        if request.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        request.kind
+    );
 
     Ok(Json(Ack::new()))
 }
@@ -98,38 +104,33 @@ async fn probe_bdix() -> Json<BdixProbe> {
     }
 
     let service = crate::service::MovieBoxService::new();
-    let (circleftp, dhakaflix) = tokio::join!(
-        probe_circleftp(&service),
-        probe_dhakaflix(&service),
-    );
+    let (circleftp, dhakaflix) =
+        tokio::join!(probe_circleftp(&service), probe_dhakaflix(&service),);
 
-    let result = BdixProbe { circleftp, dhakaflix };
+    let result = BdixProbe {
+        circleftp,
+        dhakaflix,
+    };
     let _ = BDIX_PROBE.set(result);
     BDIX_PROBING.store(false, Ordering::Relaxed);
 
-    log::info!(
-        "BDIX probe complete: circleftp={circleftp}, dhakaflix={dhakaflix}"
-    );
+    log::info!("BDIX probe complete: circleftp={circleftp}, dhakaflix={dhakaflix}");
     Json(result)
 }
 
 /// A BDIX search is the cheapest request that proves reachability.
 async fn probe_circleftp(service: &crate::service::MovieBoxService) -> bool {
-    matches!(
-        service
-            .search_typed(ProviderKind::BdixCircleFtp, "test", 1)
-            .await,
-        Ok(_)
-    )
+    service
+        .search_typed(ProviderKind::BdixCircleFtp, "test", 1)
+        .await
+        .is_ok()
 }
 
 async fn probe_dhakaflix(service: &crate::service::MovieBoxService) -> bool {
-    matches!(
-        service
-            .search_typed(ProviderKind::BdixDhakaFlix, "test", 1)
-            .await,
-        Ok(_)
-    )
+    service
+        .search_typed(ProviderKind::BdixDhakaFlix, "test", 1)
+        .await
+        .is_ok()
 }
 
 /// The subset of settings the web UI can change.
@@ -313,15 +314,14 @@ async fn poster_cached(
     serve_poster("", Some((state, provider, id))).await
 }
 
-async fn serve_poster(
-    url: &str,
-    cached: Option<(AppState, String, String)>,
-) -> Response {
+async fn serve_poster(url: &str, cached: Option<(AppState, String, String)>) -> Response {
     let bytes = match cached {
-        Some((state, provider, id)) => state
-            .service
-            .fetch_cached_poster_bytes(&provider, &id, url)
-            .await,
+        Some((state, provider, id)) => {
+            state
+                .service
+                .fetch_cached_poster_bytes(&provider, &id, url)
+                .await
+        }
         None => {
             let service = crate::service::MovieBoxService::new();
             service
@@ -332,16 +332,18 @@ async fn serve_poster(
     };
 
     let Some(bytes) = bytes else {
-        return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "Poster not found" })))
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Poster not found" })),
+        )
             .into_response();
     };
 
     let content_type = image_content_type(url);
     let mut response = Response::new(Body::from(bytes.to_vec()));
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(content_type),
-    );
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     // Posters are content-addressed by URL and never change, so let the
     // browser keep them. A year is safe; the URL itself includes the version.
     response.headers_mut().insert(
@@ -408,7 +410,6 @@ pub async fn health(State(state): State<AppState>) -> Json<Health> {
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,17 +473,17 @@ mod tests {
         let response = poster(Query(HashMap::from([(
             "url".to_string(),
             "file:///etc/passwd".to_string(),
-        )]))).await;
+        )])))
+        .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
     async fn health_reports_ok() {
-        let store = crate::store::JsonFileStore::new(std::env::temp_dir().join("mb-web-test"))
-            .unwrap();
+        let store =
+            crate::store::JsonFileStore::new(std::env::temp_dir().join("mb-web-test")).unwrap();
         let json = health(State(AppState::new(store))).await;
         assert_eq!(json.0.status, "ok");
         assert_eq!(json.0.version, env!("CARGO_PKG_VERSION"));
     }
-
 }

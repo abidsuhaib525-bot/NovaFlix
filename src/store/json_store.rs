@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use async_trait::async_trait;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::favorites::{FavoriteItem, FavoritesManager};
 use crate::history::{HistoryManager, WatchHistoryItem};
@@ -58,11 +58,7 @@ impl JsonFileStore {
 
     /// The store's root directory.
     pub fn dir(&self) -> PathBuf {
-        self.inner
-            .dir
-            .read()
-            .map(|d| d.clone())
-            .unwrap_or_default()
+        self.inner.dir.read().map(|d| d.clone()).unwrap_or_default()
     }
 
     /// Path for one named document inside the store.
@@ -113,7 +109,11 @@ fn sanitize_key(key: &str) -> String {
             }
         })
         .collect();
-    if cleaned.is_empty() { "doc".to_string() } else { cleaned }
+    if cleaned.is_empty() {
+        "doc".to_string()
+    } else {
+        cleaned
+    }
 }
 
 #[async_trait]
@@ -126,7 +126,7 @@ impl Library for JsonFileStore {
                 .map_err(|_| StoreError::Corrupt("history lock poisoned".into()))?;
             // Newest first — what the UI shows at the top of "Continue".
             let mut items = guard.recent.clone();
-            items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+            items.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
             Ok(items)
         })
         .await
@@ -245,8 +245,8 @@ impl SettingsStore for JsonFileStore {
 
     async fn save_settings(&self, value: &serde_json::Value) -> StoreResult<()> {
         let path = self.doc_path("settings");
-        let bytes = serde_json::to_vec_pretty(value)
-            .map_err(|err| StoreError::Corrupt(err.to_string()))?;
+        let bytes =
+            serde_json::to_vec_pretty(value).map_err(|err| StoreError::Corrupt(err.to_string()))?;
         self.blocking(move |_| {
             // Reuse the cache module's atomic writer so a crash mid-write can
             // never leave a truncated settings file behind.
@@ -296,12 +296,16 @@ impl Store for JsonFileStore {
         serde_json::from_slice(&bytes).map_err(|err| StoreError::Corrupt(err.to_string()))
     }
 
-    async fn save_doc<T: Serialize + Sync + ?Sized>(&self, key: &str, value: &T) -> StoreResult<()> {
+    async fn save_doc<T: Serialize + Sync + ?Sized>(
+        &self,
+        key: &str,
+        value: &T,
+    ) -> StoreResult<()> {
         Self::check_key(key)?;
         let path = self.doc_path(key);
         // Serialise before handing off, for the same reason as `load_doc`.
-        let bytes = serde_json::to_vec_pretty(value)
-            .map_err(|err| StoreError::Corrupt(err.to_string()))?;
+        let bytes =
+            serde_json::to_vec_pretty(value).map_err(|err| StoreError::Corrupt(err.to_string()))?;
         self.blocking(move |_| {
             crate::cache::atomic_write_file(&path, &bytes).map_err(StoreError::Io)
         })
@@ -338,7 +342,11 @@ mod tests {
         let value = serde_json::json!({ "active_theme": "nord", "tv_enabled": false });
         store.save_settings(&value).await.unwrap();
 
-        let loaded = store.load_settings().await.unwrap().expect("settings present");
+        let loaded = store
+            .load_settings()
+            .await
+            .unwrap()
+            .expect("settings present");
         assert_eq!(loaded["active_theme"], "nord");
         assert_eq!(loaded["tv_enabled"], false);
     }
@@ -361,7 +369,10 @@ mod tests {
             label: String,
         }
 
-        let doc = Doc { count: 7, label: "hi".into() };
+        let doc = Doc {
+            count: 7,
+            label: "hi".into(),
+        };
         store.save_doc("sample", &doc).await.unwrap();
         let loaded: Doc = store.load_doc("sample").await.unwrap();
         assert_eq!(loaded, doc);
@@ -381,7 +392,10 @@ mod tests {
     async fn keys_cannot_escape_the_store_directory() {
         let (_dir, store) = temp_store();
         for bad in ["../escape", "a/b", "", &"x".repeat(200)] {
-            let err = store.save_doc(bad, &serde_json::json!({})).await.unwrap_err();
+            let err = store
+                .save_doc(bad, &serde_json::json!({}))
+                .await
+                .unwrap_err();
             assert!(
                 matches!(err, StoreError::Corrupt(_)),
                 "key `{bad}` should have been rejected"

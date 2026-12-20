@@ -1,7 +1,7 @@
 use crate::providers::models::{ProviderKind, Release, SourceMirror};
 use crate::providers::moviebox::client::ScraperError;
 use crate::upstream_config::{self, MovieBoxUpstream};
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ORIGIN, REFERER, USER_AGENT};
+use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, ORIGIN, REFERER, USER_AGENT};
 use serde_json::Value;
 
 fn insert_str(headers: &mut HeaderMap, name: reqwest::header::HeaderName, value: &str) {
@@ -162,14 +162,8 @@ pub async fn fetch_h5_streams(
         domain, subject_id, season, episode, detail_path
     );
 
-    let headers = build_player_headers_for(
-        &cfg,
-        &domain,
-        &detail_path,
-        subject_id,
-        season,
-        episode,
-    );
+    let headers =
+        build_player_headers_for(&cfg, &domain, &detail_path, subject_id, season, episode);
     let resp = client
         .get(&play_url)
         .headers(headers)
@@ -186,11 +180,7 @@ pub async fn fetch_h5_streams(
 
     if let Some(stream_arr) = streams {
         for s in stream_arr {
-            let url = s
-                .get("url")
-                .and_then(|u| u.as_str())
-                .unwrap_or("")
-                .trim();
+            let url = s.get("url").and_then(|u| u.as_str()).unwrap_or("").trim();
             if url.is_empty() || !url.starts_with("http") {
                 continue;
             }

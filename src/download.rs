@@ -20,6 +20,10 @@ const SEGMENT_THRESHOLD: u64 = 8 * 1024 * 1024;
 /// holds a 1 MB `BufWriter` plus reqwest buffers, and several downloads can
 /// run at once, so this is kept modest for a 512 MB host.
 const MAX_SEGMENTS: usize = 8;
+
+// Compile-time guardrail: more workers per download would multiply the
+// per-task buffering by the number of concurrent downloads.
+const _: () = assert!(MAX_SEGMENTS <= 8);
 pub const DEFAULT_STREAM_NAME: &str = "MovieBox-Tui_Stream";
 
 pub fn safe_file_stem(value: &str) -> String {
@@ -416,7 +420,11 @@ where
                             downloaded,
                             total: metadata.total,
                             percent: metadata.total.map(|tot| {
-                                if tot == 0 { 0.0 } else { ((downloaded as f64 / tot as f64) * 100.0) as f32 }
+                                if tot == 0 {
+                                    0.0
+                                } else {
+                                    ((downloaded as f64 / tot as f64) * 100.0) as f32
+                                }
                             }),
                             bytes_per_second: if elapsed > 0.0 {
                                 downloaded.saturating_sub(offset) as f64 / elapsed
@@ -490,7 +498,8 @@ pub async fn download_adaptive<F>(
 where
     F: FnMut(DownloadProgress),
 {
-    let yt_res = download_adaptive_ytdlp(url, headers, destination, cancel.clone(), &mut report).await;
+    let yt_res =
+        download_adaptive_ytdlp(url, headers, destination, cancel.clone(), &mut report).await;
     match yt_res {
         Ok(outcome) => Ok(outcome),
         Err(e) => {
@@ -549,13 +558,14 @@ where
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
 
-    let mut child = cmd.spawn().map_err(|e| {
-        DownloadError::InvalidRange(format!("Failed to start yt-dlp: {e}"))
-    })?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| DownloadError::InvalidRange(format!("Failed to start yt-dlp: {e}")))?;
 
-    let stdout = child.stdout.take().ok_or_else(|| {
-        DownloadError::InvalidRange("Failed to capture yt-dlp stdout".into())
-    })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| DownloadError::InvalidRange("Failed to capture yt-dlp stdout".into()))?;
 
     let mut reader = tokio::io::BufReader::new(stdout).lines();
     let mut last_bytes = 0u64;
@@ -624,9 +634,10 @@ where
         return Ok(DownloadOutcome::Paused { bytes: last_bytes });
     }
 
-    let status = child.wait().await.map_err(|e| {
-        DownloadError::InvalidRange(format!("yt-dlp execution error: {e}"))
-    })?;
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| DownloadError::InvalidRange(format!("yt-dlp execution error: {e}")))?;
 
     if cancel.load(Ordering::Relaxed) {
         return Ok(DownloadOutcome::Paused { bytes: last_bytes });
@@ -674,9 +685,12 @@ where
         cmd.arg("-headers").arg(header_str);
     }
 
-    cmd.arg("-i").arg(url)
-        .arg("-c").arg("copy")
-        .arg("-bsf:a").arg("aac_adtstoasc")
+    cmd.arg("-i")
+        .arg(url)
+        .arg("-c")
+        .arg("copy")
+        .arg("-bsf:a")
+        .arg("aac_adtstoasc")
         .arg(destination.to_string_lossy().to_string());
 
     #[cfg(windows)]
@@ -688,13 +702,14 @@ where
     cmd.stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::piped());
 
-    let mut child = cmd.spawn().map_err(|e| {
-        DownloadError::InvalidRange(format!("Failed to start ffmpeg: {e}"))
-    })?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| DownloadError::InvalidRange(format!("Failed to start ffmpeg: {e}")))?;
 
-    let stderr = child.stderr.take().ok_or_else(|| {
-        DownloadError::InvalidRange("Failed to capture ffmpeg stderr".into())
-    })?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| DownloadError::InvalidRange("Failed to capture ffmpeg stderr".into()))?;
 
     let mut reader = tokio::io::BufReader::new(stderr).lines();
     let mut last_bytes = 0u64;
@@ -739,9 +754,10 @@ where
         return Ok(DownloadOutcome::Paused { bytes: last_bytes });
     }
 
-    let status = child.wait().await.map_err(|e| {
-        DownloadError::InvalidRange(format!("ffmpeg execution error: {e}"))
-    })?;
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| DownloadError::InvalidRange(format!("ffmpeg execution error: {e}")))?;
 
     if cancel.load(Ordering::Relaxed) {
         return Ok(DownloadOutcome::Paused { bytes: last_bytes });
@@ -768,6 +784,7 @@ where
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn download_segmented<F>(
     client: &Client,
     url: &str,
@@ -1276,10 +1293,6 @@ mod tests {
         assert_eq!(segment_count(64 * 1024 * 1024), 6);
         assert_eq!(segment_count(256 * 1024 * 1024), 8);
         assert_eq!(segment_count(1024 * 1024 * 1024), 8);
-        assert!(
-            MAX_SEGMENTS <= 8,
-            "range workers per download must stay bounded on a 512 MB host"
-        );
     }
 
     #[tokio::test]

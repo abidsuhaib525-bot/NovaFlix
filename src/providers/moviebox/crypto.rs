@@ -37,9 +37,8 @@ fn build_tag_stamp(ts_ms: u64, rand_part: u32) -> String {
 
 fn build_tag_for_cert(ts_ms: u64, rand_part: u32, cert_sha256_hex: &str, salt: &str) -> String {
     let stamp = build_tag_stamp(ts_ms, rand_part);
-    let hash = crate::cache::md5_hex_bytes(
-        format!("{}{}{}", cert_sha256_hex, salt, stamp).as_bytes(),
-    );
+    let hash =
+        crate::cache::md5_hex_bytes(format!("{}{}{}", cert_sha256_hex, salt, stamp).as_bytes());
     format!("{}.{}", stamp, hash)
 }
 
@@ -150,11 +149,16 @@ pub fn generate_x_tr_signature(
     body: Option<&str>,
     timestamp_ms: u64,
 ) -> String {
-    let secret = crate::upstream_config::hex_to_bytes(
-        &crate::upstream_config::moviebox().mobile_secret_hex,
-    );
+    let secret =
+        crate::upstream_config::hex_to_bytes(&crate::upstream_config::moviebox().mobile_secret_hex);
     generate_x_tr_signature_with_secret(
-        &secret, method, accept, content_type, url, body, timestamp_ms,
+        &secret,
+        method,
+        accept,
+        content_type,
+        url,
+        body,
+        timestamp_ms,
     )
 }
 
@@ -311,7 +315,16 @@ pub(crate) fn generate_client_info_and_ua() -> (String, String) {
 
     let client_info = format!(
         r#"{{"package_name":"{}","version_name":"{}","version_code":{},"os":"android","os_version":"{}","install_ch":"ps","device_id":"{}","install_store":"ps","gaid":"{}","brand":"{}","model":"{}","system_language":"en","net":"{}","region":"US","timezone":"{}","sp_code":"40401","X-Play-Mode":"2"}}"#,
-        cfg.package_name, cfg.version_name, version_code, android.0, device_id, gaid, device.1, device.0, network, timezone
+        cfg.package_name,
+        cfg.version_name,
+        version_code,
+        android.0,
+        device_id,
+        gaid,
+        device.1,
+        device.0,
+        network,
+        timezone
     );
 
     (user_agent, client_info)

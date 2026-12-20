@@ -1,9 +1,9 @@
 //! Playback session and proxy routes.
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use crate::api::error::{ApiError, ApiResult};
@@ -69,7 +69,9 @@ async fn create_session(
         url: request.url,
         headers: request.headers,
         subtitle: request.subtitle,
-        source_label: request.source_label.unwrap_or_else(|| request.provider.label().to_string()),
+        source_label: request
+            .source_label
+            .unwrap_or_else(|| request.provider.label().to_string()),
         max_height: request.max_height.filter(|&h| h > 0),
     };
 
@@ -168,8 +170,13 @@ async fn proxy(
     let query_suffix = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
     let full_path_and_query = format!("/{path}{query_suffix}");
 
-    crate::proxy::handle_request(session, state.http.clone(), &full_path_and_query, range.as_deref())
-        .await
+    crate::proxy::handle_request(
+        session,
+        state.http.clone(),
+        &full_path_and_query,
+        range.as_deref(),
+    )
+    .await
 }
 
 /// Uniform response for an unknown or expired session.
@@ -206,7 +213,10 @@ mod tests {
         let url = proxied_manifest_url(&session, "https://sacdn.example.com/dash/123/index.mpd");
         assert_eq!(
             url,
-            format!("{}/https/sacdn.example.com/dash/123/index.mpd", session.proxy_base())
+            format!(
+                "{}/https/sacdn.example.com/dash/123/index.mpd",
+                session.proxy_base()
+            )
         );
     }
 
@@ -215,7 +225,10 @@ mod tests {
         // CloudFront-signed manifests carry their signature in the query; losing
         // it turns every playback into a 403.
         let session = session_for("https://sacdn.example.com/dash/index.mpd?Policy=abc&Expires=1");
-        let url = proxied_manifest_url(&session, "https://sacdn.example.com/dash/index.mpd?Policy=abc&Expires=1");
+        let url = proxied_manifest_url(
+            &session,
+            "https://sacdn.example.com/dash/index.mpd?Policy=abc&Expires=1",
+        );
         assert!(url.ends_with("index.mpd?Policy=abc&Expires=1"), "got {url}");
     }
 
@@ -271,7 +284,8 @@ mod tests {
         // the manifest. If the manifest is served one directory deeper than the
         // proxy base, those segments would land outside the session and 401.
         let session = session_for("https://sacdn.example.com/dash/123/index.mpd");
-        let proxied = proxied_manifest_url(&session, "https://sacdn.example.com/dash/123/index.mpd");
+        let proxied =
+            proxied_manifest_url(&session, "https://sacdn.example.com/dash/123/index.mpd");
 
         // The path the browser sees for a sibling segment, verbatim.
         assert!(proxied.starts_with(&session.proxy_base()));

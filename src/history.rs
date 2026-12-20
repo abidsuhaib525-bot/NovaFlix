@@ -518,10 +518,8 @@ impl HistoryManager {
         // would keep reporting episodes as finished. Keys are
         // `{provider}::{subject_id}::{season}::{episode}`, so the subject id is
         // the second segment.
-        let canon_provider =
-            crate::providers::models::ProviderKind::parse(provider).map_or(provider, |p| {
-                p.cache_key()
-            });
+        let canon_provider = crate::providers::models::ProviderKind::parse(provider)
+            .map_or(provider, |p| p.cache_key());
         let prefix = format!("{canon_provider}::{subject_id}::");
         self.watched.retain(|key| !key.starts_with(&prefix));
         self.save();

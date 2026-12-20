@@ -1,8 +1,8 @@
 //! Catalog, search and metadata routes.
 
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::routing::get;
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -156,9 +156,7 @@ async fn suggest(
     }
     // A failed suggestion lookup should degrade to "no suggestions", never to a
     // visible error while the user is still typing.
-    Ok(Json(
-        state.service.suggest(query).await.unwrap_or_default(),
-    ))
+    Ok(Json(state.service.suggest(query).await.unwrap_or_default()))
 }
 
 /// One homepage tab's worth of catalogue.
@@ -463,7 +461,11 @@ fn resolve_presets(filter: Option<&str>) -> ApiResult<Vec<&'static BrowsePreset>
     };
 
     let mut chosen = Vec::new();
-    for key in filter.split(',').map(str::trim).filter(|key| !key.is_empty()) {
+    for key in filter
+        .split(',')
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
         let preset = BrowsePreset::parse(key).ok_or_else(|| {
             ApiError::BadRequest(format!(
                 "unknown browse preset `{key}`; expected one of: {}",
@@ -499,10 +501,7 @@ fn resolve_presets(filter: Option<&str>) -> ApiResult<Vec<&'static BrowsePreset>
 /// Split out of [`browse`] because the ordering is the whole point of a rail and
 /// needs testing without three upstream requests. Takes ownership so it can
 /// build the result in place rather than sorting twice.
-fn rank_rail(
-    mut pooled: Vec<(CatalogItem, Option<f64>)>,
-    limit: usize,
-) -> Vec<CatalogItem> {
+fn rank_rail(mut pooled: Vec<(CatalogItem, Option<f64>)>, limit: usize) -> Vec<CatalogItem> {
     pooled.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     pooled.truncate(limit);
     pooled.into_iter().map(|(item, _)| item).collect()
@@ -705,7 +704,7 @@ async fn subtitles(
 
     state
         .service
-        .get_ext_captions(&subject_id, &resource_id, &siblings, season, episode)
+        .get_ext_captions(subject_id, resource_id, &siblings, season, episode)
         .await
         .map(Json)
         .map_err(ApiError::Upstream)

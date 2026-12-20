@@ -33,7 +33,7 @@
 use std::collections::BTreeSet;
 
 use axum::body::Body;
-use axum::http::{header, Method, Request};
+use axum::http::{Method, Request, header};
 use tower::ServiceExt;
 
 use moviebox_web::api::app_router;
@@ -67,23 +67,39 @@ const FRONTEND_ROUTES: &[Case] = &[
     // before touching an upstream tab, whereas a real preset like `trending`
     // would make this test depend on three CDN round-trips. The lib tests cover
     // the ranking itself.
-    (Method::GET, "/browse/top_rated_someday", "`{preset}` is validated first"),
+    (
+        Method::GET,
+        "/browse/top_rated_someday",
+        "`{preset}` is validated first",
+    ),
     // Proves `/browse/all` is registered *and* that its filter is validated
     // before any upstream fetch, which is what keeps it in this suite: a real
     // preset would pull three CDN round-trips per rail, so twelve in total. The
     // handler rejects the unknown key first and never reaches the network.
-    (Method::GET, "/browse/all?presets=not_a_preset", "filter validated first"),
+    (
+        Method::GET,
+        "/browse/all?presets=not_a_preset",
+        "filter validated first",
+    ),
     (Method::GET, "/addons/catalog", "`manifest` required"),
     (Method::GET, "/details", "`provider` and `id` required"),
     (Method::GET, "/streams", "`provider` and `id` required"),
-    (Method::GET, "/streams/resolutions", "`provider` and `id` required"),
+    (
+        Method::GET,
+        "/streams/resolutions",
+        "`provider` and `id` required",
+    ),
     (Method::GET, "/subtitles", "`subject_id` required"),
     (Method::GET, "/poster", "`url` required"),
     (Method::POST, "/playback/session", "`url` required"),
     (Method::GET, "/history", "store-backed"),
     (Method::POST, "/history", "body validation"),
     (Method::POST, "/history/progress", "`subject_id` required"),
-    (Method::DELETE, "/history/moviebox/tt1234567", "unknown entry"),
+    (
+        Method::DELETE,
+        "/history/moviebox/tt1234567",
+        "unknown entry",
+    ),
     (Method::POST, "/history/mark-watched", "body validation"),
     (Method::DELETE, "/history", "store-backed"),
     (Method::GET, "/favorites", "store-backed"),
@@ -95,7 +111,11 @@ const FRONTEND_ROUTES: &[Case] = &[
     (Method::GET, "/addons", "config-backed"),
     (Method::POST, "/addons", "`manifest_url` required"),
     (Method::GET, "/downloads", "in-memory"),
-    (Method::POST, "/downloads", "`provider` and `subject_id` required"),
+    (
+        Method::POST,
+        "/downloads",
+        "`provider` and `subject_id` required",
+    ),
     (Method::DELETE, "/downloads", "in-memory"),
     (Method::GET, "/settings", "config-only"),
     (Method::PUT, "/settings", "body validation"),
@@ -111,7 +131,11 @@ const FRONTEND_ROUTES: &[Case] = &[
 const HANDLED_404S: &[(Method, &str, &str)] = &[
     // The playback wildcard. The session id does not exist, so nothing is
     // fetched — this also proves the lookup precedes any upstream request.
-    (Method::GET, "/playback/deadbeef/https/example.com/dash/index.mpd", ""),
+    (
+        Method::GET,
+        "/playback/deadbeef/https/example.com/dash/index.mpd",
+        "",
+    ),
     (
         Method::GET,
         "/playback/deadbeef/https/example.com/dash/seg_00001.m4s",
@@ -202,10 +226,7 @@ async fn call(app: axum::Router, method: &Method, path: &str, body: &str) -> (u1
         .body(Body::from(body.to_string()))
         .expect("valid request");
 
-    let response = app
-        .oneshot(request)
-        .await
-        .expect("router responded");
+    let response = app.oneshot(request).await.expect("router responded");
 
     let status = response.status().as_u16();
     let bytes = axum::body::to_bytes(response.into_body(), 10 * 1024 * 1024)
@@ -276,10 +297,7 @@ async fn an_unknown_playback_session_is_rejected_before_any_upstream_call() {
     // `example.com` is reserved by RFC 2606 and has no CDN behind it, so a 404
     // can only have come from the session lookup. Were the order ever reversed,
     // this would hang or 502 instead of answering immediately.
-    let (code, _) = app_call(
-        "/playback/deadbeef/https/example.com/x.m4s",
-    )
-    .await;
+    let (code, _) = app_call("/playback/deadbeef/https/example.com/x.m4s").await;
     assert_eq!(code, 404);
 }
 
@@ -334,8 +352,7 @@ async fn the_spa_fallback_only_answers_navigations() {
 
     // And a real asset is served as itself, with its own content type.
     std::fs::create_dir_all(dir.join("assets")).expect("create assets dir");
-    std::fs::write(dir.join("assets").join("app.js"), "export default 1;")
-        .expect("write asset");
+    std::fs::write(dir.join("assets").join("app.js"), "export default 1;").expect("write asset");
     let app = app_at(&dir);
     let asset = Request::builder()
         .uri("/assets/app.js")

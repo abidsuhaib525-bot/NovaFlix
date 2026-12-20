@@ -74,7 +74,10 @@ pub async fn probe_url(url: &str, timeout: Duration) -> bool {
             );
         }
         Err(_) => {
-            log::debug!("probe HEAD timed out for {}", crate::logging::sanitize_url(url));
+            log::debug!(
+                "probe HEAD timed out for {}",
+                crate::logging::sanitize_url(url)
+            );
         }
     }
 
@@ -150,7 +153,9 @@ mod tests {
                     if req.starts_with("HEAD ") {
                         // A real CDN refusing HEAD.
                         let _ = stream
-                            .write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
+                            .write_all(
+                                b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n",
+                            )
                             .await;
                     } else {
                         let _ = stream

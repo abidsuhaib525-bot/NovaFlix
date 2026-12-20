@@ -1,12 +1,12 @@
 //! Download routes and the SSE progress stream.
 
+use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderValue};
+use axum::http::{HeaderValue, header};
 use axum::response::Response;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{delete, get, post};
-use axum::Json;
 use futures::stream::Stream;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -20,7 +20,10 @@ use crate::providers::models::ProviderKind;
 /// Route table for this module.
 pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
-        .route("/downloads", get(snapshot).post(start_download).delete(clear_finished))
+        .route(
+            "/downloads",
+            get(snapshot).post(start_download).delete(clear_finished),
+        )
         .route("/downloads/direct", get(direct_download))
         .route("/downloads/{id}/file", get(download_saved_file))
         .route("/downloads/stream", get(progress_stream))
@@ -36,9 +39,10 @@ pub fn router() -> axum::Router<AppState> {
 /// Files that can be downloaded by either the HTTP engine (direct files) or
 /// the adaptive downloader (MovieBox DASH manifests, HLS playlists).
 pub fn engine_downloadable(release: &crate::providers::models::Release) -> bool {
-    release.mirrors.first().is_some_and(|mirror| {
-        mirror.direct_file || is_adaptive_source_url(&mirror.resolver_url)
-    })
+    release
+        .mirrors
+        .first()
+        .is_some_and(|mirror| mirror.direct_file || is_adaptive_source_url(&mirror.resolver_url))
 }
 
 /// Manifest markers that identify adaptive streams (DASH or HLS).
@@ -58,9 +62,10 @@ pub fn is_adaptive_source_url(url: &str) -> bool {
 /// writes a tiny text file with a video extension. Direct browser downloads
 /// therefore only accept non-adaptive single-file mirrors.
 pub fn direct_downloadable(release: &crate::providers::models::Release) -> bool {
-    release.mirrors.first().is_some_and(|mirror| {
-        mirror.direct_file && !is_adaptive_source_url(&mirror.resolver_url)
-    })
+    release
+        .mirrors
+        .first()
+        .is_some_and(|mirror| mirror.direct_file && !is_adaptive_source_url(&mirror.resolver_url))
 }
 
 /// Body of POST /api/downloads.
@@ -92,9 +97,7 @@ pub struct SnapshotResponse {
 }
 
 /// Every download the server knows about.
-async fn snapshot(
-    State(state): State<AppState>,
-) -> Json<SnapshotResponse> {
+async fn snapshot(State(state): State<AppState>) -> Json<SnapshotResponse> {
     Json(SnapshotResponse {
         active: state.downloads.active_count(),
         tasks: state.downloads.snapshot(),
@@ -117,7 +120,12 @@ async fn start_download(
 
     let releases = state
         .service
-        .episode_streams(provider, &request.subject_id, request.season, request.episode)
+        .episode_streams(
+            provider,
+            &request.subject_id,
+            request.season,
+            request.episode,
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -166,9 +174,16 @@ async fn start_download(
     // before the first chunk is written. create_dir_all is idempotent,
     // so changing the folder in settings later is safe.
     if let Err(error) = tokio::fs::create_dir_all(&directory).await {
-        return Err(ApiError::internal(format!("Could not create the download directory {}: {error}", directory.display())));
+        return Err(ApiError::internal(format!(
+            "Could not create the download directory {}: {error}",
+            directory.display()
+        )));
     }
-    let ext = match request.format.as_deref().map(|s| s.trim().to_ascii_lowercase()) {
+    let ext = match request
+        .format
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+    {
         Some(ref f) if f == "mp4" => "mp4",
         _ => "mkv",
     };
@@ -189,12 +204,7 @@ async fn start_download(
         .unwrap_or_else(|| {
             format!(
                 "{}.{ext}",
-                sanitize_stem(
-                    request
-                        .title
-                        .as_deref()
-                        .unwrap_or(&release.filename)
-                )
+                sanitize_stem(request.title.as_deref().unwrap_or(&release.filename))
             )
         });
 
@@ -246,10 +256,7 @@ async fn progress_stream(
 }
 
 /// Pause a download, keeping its partial file so it can resume.
-async fn pause(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Ack>> {
+async fn pause(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Ack>> {
     if state.downloads.pause(&id) {
         Ok(Json(Ack::new()))
     } else {
@@ -260,10 +267,7 @@ async fn pause(
 }
 
 /// Resume a paused download from its `.part` file.
-async fn resume(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Ack>> {
+async fn resume(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Ack>> {
     // The paused task holds the URL and headers needed to restart.
     let Some(task) = state.downloads.resume_target(&id) else {
         return Err(ApiError::NotFound("No paused download with that id".into()));
@@ -274,22 +278,18 @@ async fn resume(
 }
 
 /// Cancel a download and discard its partial file.
-async fn cancel(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Ack>> {
+async fn cancel(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Ack>> {
     if state.downloads.cancel(&id) {
         Ok(Json(Ack::new()))
     } else {
-        Err(ApiError::NotFound("Download not found or already finished".into()))
+        Err(ApiError::NotFound(
+            "Download not found or already finished".into(),
+        ))
     }
 }
 
 /// Forget a download. A completed file on disk is left alone.
-async fn remove(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Ack>> {
+async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Ack>> {
     if state.downloads.remove(&id).await {
         Ok(Json(Ack::new()))
     } else {
@@ -374,18 +374,18 @@ async fn direct_download(
         .resolve_playback_source(release, query.max_height, None)
         .map_err(ApiError::from)?;
 
-    let ext = match query.format.as_deref().map(|s| s.trim().to_ascii_lowercase()) {
+    let ext = match query
+        .format
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+    {
         Some(ref f) if f == "mp4" => "mp4",
         Some(ref f) if f == "mkv" => "mkv",
         _ => "mp4",
     };
 
-    let mut stem = crate::download::safe_file_stem(
-        query
-            .title
-            .as_deref()
-            .unwrap_or(&release.filename),
-    );
+    let mut stem =
+        crate::download::safe_file_stem(query.title.as_deref().unwrap_or(&release.filename));
     let lower = stem.to_ascii_lowercase();
     if lower.ends_with(".mp4") || lower.ends_with(".mkv") {
         stem.truncate(stem.len() - 4);
@@ -404,9 +404,10 @@ async fn direct_download(
         }
     }
 
-    let upstream_res = req.send().await.map_err(|e| {
-        ApiError::Upstream(format!("Could not connect to download stream: {e}"))
-    })?;
+    let upstream_res = req
+        .send()
+        .await
+        .map_err(|e| ApiError::Upstream(format!("Could not connect to download stream: {e}")))?;
 
     let status = upstream_res.status();
     if !status.is_success() && status.as_u16() != 206 {
@@ -426,19 +427,13 @@ async fn direct_download(
     } else {
         "video/x-matroska"
     };
-    resp_headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(mime),
-    );
+    resp_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     resp_headers.insert(
         header::CONTENT_DISPOSITION,
         HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
             .unwrap_or(HeaderValue::from_static("attachment")),
     );
-    resp_headers.insert(
-        header::ACCEPT_RANGES,
-        HeaderValue::from_static("bytes"),
-    );
+    resp_headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if let Some(cl) = upstream_headers.get(header::CONTENT_LENGTH) {
         resp_headers.insert(header::CONTENT_LENGTH, cl.clone());
     }
@@ -537,7 +532,11 @@ mod tests {
             .route("/downloads/{id}/cancel", post(cancel))
             .with_state(test_state().await);
 
-        for path in ["/downloads/nope/pause", "/downloads/nope/resume", "/downloads/nope/cancel"] {
+        for path in [
+            "/downloads/nope/pause",
+            "/downloads/nope/resume",
+            "/downloads/nope/cancel",
+        ] {
             let status = post_json(&app, path, &serde_json::json!({})).await;
             assert_eq!(status, 404, "{path} should 404");
         }
@@ -553,8 +552,12 @@ mod tests {
 
     #[test]
     fn adaptive_urls_mark_dash_and_hls_as_non_direct() {
-        assert!(is_adaptive_source_url("https://cdn.example/x/dash/590/32_1_1080/index.mpd"));
-        assert!(is_adaptive_source_url("https://cdn.example/x/playlist.m3u8"));
+        assert!(is_adaptive_source_url(
+            "https://cdn.example/x/dash/590/32_1_1080/index.mpd"
+        ));
+        assert!(is_adaptive_source_url(
+            "https://cdn.example/x/playlist.m3u8"
+        ));
         assert!(is_adaptive_source_url("https://cdn.example/x/master.m3u8"));
         assert!(!is_adaptive_source_url("https://cdn.example/x/movie.mkv"));
         assert!(!is_adaptive_source_url("https://cdn.example/x/file.mp4"));
@@ -669,6 +672,11 @@ mod tests {
             .body(Body::from(serde_json::to_vec(body).expect("serialize")))
             .expect("request");
 
-        app.clone().oneshot(req).await.expect("response").status().as_u16()
+        app.clone()
+            .oneshot(req)
+            .await
+            .expect("response")
+            .status()
+            .as_u16()
     }
 }

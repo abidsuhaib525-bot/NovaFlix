@@ -32,7 +32,7 @@ pub mod session;
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 
 pub use cache::SegmentCache;
@@ -66,7 +66,9 @@ pub fn extract_target_url(path_and_query: &str) -> Option<String> {
     } else if let Some(rest) = raw.strip_prefix("http/") {
         Some(format!("http://{rest}"))
     } else if let Some(rest) = raw.strip_prefix("sub/") {
-        let decoded = percent_encoding::percent_decode_str(rest).decode_utf8().ok()?;
+        let decoded = percent_encoding::percent_decode_str(rest)
+            .decode_utf8()
+            .ok()?;
         if decoded.starts_with("http://") || decoded.starts_with("https://") {
             Some(decoded.into_owned())
         } else {
@@ -103,7 +105,10 @@ pub async fn handle_request(
             return error_response(StatusCode::BAD_REQUEST, "Invalid subtitle URL host");
         };
         if crate::util::url::is_private_or_local_host(&auth) {
-            return error_response(StatusCode::FORBIDDEN, "Private or local host not allowed for subtitles");
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "Private or local host not allowed for subtitles",
+            );
         }
         return proxy_subtitle(session, client, &sub_url).await;
     }
@@ -166,23 +171,23 @@ async fn proxy_segment(
     // Prefetching is deliberately off (see `fetch::PREFETCH_LOOKAHEAD`): on a
     // 512 MB host the speculative multi-range fetches cost more memory than
     // the latency they hide.
-    let (status, content_type, data) = match fetch::fetch_segment(&session, &client, &target_url).await
-    {
-        Ok(result) => result,
-        Err(err) => {
-            log::warn!(
-                "segment fetch failed for {}: {err}",
-                crate::logging::sanitize_url(&target_url)
-            );
-            return error_response(StatusCode::BAD_GATEWAY, &format!("Upstream fetch failed: {err}"));
-        }
-    };
+    let (status, content_type, data) =
+        match fetch::fetch_segment(&session, &client, &target_url).await {
+            Ok(result) => result,
+            Err(err) => {
+                log::warn!(
+                    "segment fetch failed for {}: {err}",
+                    crate::logging::sanitize_url(&target_url)
+                );
+                return error_response(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("Upstream fetch failed: {err}"),
+                );
+            }
+        };
 
     if !status.is_success() {
-        return error_response(
-            status,
-            &format!("Upstream returned {}", status.as_u16()),
-        );
+        return error_response(status, &format!("Upstream returned {}", status.as_u16()));
     }
 
     // Honour Range so browser seeking works over the buffered segment.
@@ -206,7 +211,10 @@ async fn proxy_segment(
                         .unwrap_or(HeaderValue::from_static("bytes 0-0/0")),
                 );
                 h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-                h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("identity"));
+                h.insert(
+                    header::CONTENT_ENCODING,
+                    HeaderValue::from_static("identity"),
+                );
             }
             res
         }
@@ -223,7 +231,12 @@ async fn proxy_subtitle(
     let req = fetch::apply_headers(client.get(sub_url), &session, sub_url);
     let res = match req.send().await {
         Ok(res) => res,
-        Err(err) => return error_response(StatusCode::BAD_GATEWAY, &format!("Subtitle fetch failed: {err}")),
+        Err(err) => {
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("Subtitle fetch failed: {err}"),
+            );
+        }
     };
 
     if !res.status().is_success() {
@@ -232,7 +245,12 @@ async fn proxy_subtitle(
 
     let bytes = match res.bytes().await {
         Ok(b) => b,
-        Err(err) => return error_response(StatusCode::BAD_GATEWAY, &format!("Subtitle read failed: {err}")),
+        Err(err) => {
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("Subtitle read failed: {err}"),
+            );
+        }
     };
 
     // The CDN's declared type is frequently wrong; ours is authoritative.
@@ -264,7 +282,10 @@ async fn proxy_passthrough(
                 "proxy fetch failed for {}: {err}",
                 crate::logging::sanitize_url(&target_url)
             );
-            return error_response(StatusCode::BAD_GATEWAY, &format!("Upstream fetch failed: {err}"));
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("Upstream fetch failed: {err}"),
+            );
         }
     };
 
@@ -280,8 +301,8 @@ async fn proxy_passthrough(
         .and_then(|v| v.parse::<usize>().ok());
 
     // Manifests are small enough to rewrite in full.
-    let rewrite_worthy = is_manifest
-        && content_length.is_none_or(|len| len <= fetch::MAX_MANIFEST_BYTES);
+    let rewrite_worthy =
+        is_manifest && content_length.is_none_or(|len| len <= fetch::MAX_MANIFEST_BYTES);
 
     if rewrite_worthy {
         let Ok(bytes) = res.bytes().await else {
@@ -345,10 +366,7 @@ fn buffered_response(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=30"),
     );
-    headers.insert(
-        header::ACCEPT_RANGES,
-        HeaderValue::from_static("bytes"),
-    );
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(
         header::CONTENT_ENCODING,
         HeaderValue::from_static("identity"),
@@ -408,7 +426,10 @@ mod tests {
             Some("https://cdn.example.com/sub.vtt")
         );
         // Non-http schemes are rejected outright.
-        assert_eq!(extract_target_url("/sub/file%3A%2F%2F%2Fetc%2Fpasswd"), None);
+        assert_eq!(
+            extract_target_url("/sub/file%3A%2F%2F%2Fetc%2Fpasswd"),
+            None
+        );
         assert_eq!(extract_target_url("/sub/data%3Atext%2Fhtml%2Chello"), None);
     }
 
@@ -416,14 +437,12 @@ mod tests {
     async fn blocks_cross_host_requests() {
         let session = session();
         let client = fetch::build_client();
-        let res = handle_request(
-            session,
-            client,
-            "/https/evil.example.com/steal.m4s",
-            None,
-        )
-        .await;
-        assert_eq!(res.status(), StatusCode::FORBIDDEN, "SSRF guard must reject");
+        let res = handle_request(session, client, "/https/evil.example.com/steal.m4s", None).await;
+        assert_eq!(
+            res.status(),
+            StatusCode::FORBIDDEN,
+            "SSRF guard must reject"
+        );
     }
 
     #[tokio::test]
@@ -454,7 +473,13 @@ mod tests {
             *lock = Some((url.clone(), Bytes::from_static(b"<MPD>cached</MPD>")));
         }
 
-        let res = handle_request(session, fetch::build_client(), "/https/sacdn.example.com/dash/index.mpd", None).await;
+        let res = handle_request(
+            session,
+            fetch::build_client(),
+            "/https/sacdn.example.com/dash/index.mpd",
+            None,
+        )
+        .await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
             res.headers().get(header::CONTENT_TYPE).unwrap(),
@@ -464,10 +489,20 @@ mod tests {
 
     #[test]
     fn buffered_response_sets_type_and_private_cache() {
-        let res = buffered_response(StatusCode::OK, "text/vtt", Bytes::from_static(b"WEBVTT"), None);
+        let res = buffered_response(
+            StatusCode::OK,
+            "text/vtt",
+            Bytes::from_static(b"WEBVTT"),
+            None,
+        );
         assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), "text/vtt");
         assert!(
-            res.headers().get(header::CACHE_CONTROL).unwrap().to_str().unwrap().contains("private"),
+            res.headers()
+                .get(header::CACHE_CONTROL)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("private"),
             "playback responses must not be publicly cached"
         );
     }

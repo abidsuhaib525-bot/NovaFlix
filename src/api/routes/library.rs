@@ -1,8 +1,8 @@
 //! Watch history and favourites routes.
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::routing::{delete, get, post};
-use axum::Json;
 // `Serialize` is not needed by the handlers — these types only ever arrive in
 // a request body — but the tests build genuine JSON requests out of them, which
 // is a better exercise than hand-writing the JSON string.
@@ -18,11 +18,19 @@ use crate::store::Library;
 /// Route table for this module.
 pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
-        .route("/history", get(get_history).post(upsert_history).delete(clear_history))
+        .route(
+            "/history",
+            get(get_history).post(upsert_history).delete(clear_history),
+        )
         .route("/history/progress", post(save_progress))
         .route("/history/mark-watched", post(mark_watched))
         .route("/history/{provider}/{subject_id}", delete(delete_history))
-        .route("/favorites", get(get_favorites).post(toggle_favorite).delete(clear_favorites))
+        .route(
+            "/favorites",
+            get(get_favorites)
+                .post(toggle_favorite)
+                .delete(clear_favorites),
+        )
 }
 
 /// Everything the player reports back about its position.
@@ -87,7 +95,12 @@ impl ProgressPayload {
 
 /// Full history, newest first.
 async fn get_history(State(state): State<AppState>) -> ApiResult<Json<Vec<WatchHistoryItem>>> {
-    state.store.history().await.map(Json).map_err(ApiError::internal)
+    state
+        .store
+        .history()
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
 }
 
 /// Insert or replace an entry directly.
@@ -95,7 +108,11 @@ async fn upsert_history(
     State(state): State<AppState>,
     Json(item): Json<WatchHistoryItem>,
 ) -> ApiResult<Json<Ack>> {
-    state.store.upsert_history(item).await.map_err(ApiError::internal)?;
+    state
+        .store
+        .upsert_history(item)
+        .await
+        .map_err(ApiError::internal)?;
     Ok(Json(Ack::new()))
 }
 
@@ -136,7 +153,11 @@ async fn mark_watched(
     let mut item = payload.to_item(duration.unwrap_or_default(), duration);
     item.completed = true;
 
-    state.store.upsert_history(item).await.map_err(ApiError::internal)?;
+    state
+        .store
+        .upsert_history(item)
+        .await
+        .map_err(ApiError::internal)?;
     Ok(Json(Ack::new()))
 }
 
@@ -155,13 +176,22 @@ async fn delete_history(
 
 /// Wipe all history.
 async fn clear_history(State(state): State<AppState>) -> ApiResult<Json<Ack>> {
-    state.store.clear_history().await.map_err(ApiError::internal)?;
+    state
+        .store
+        .clear_history()
+        .await
+        .map_err(ApiError::internal)?;
     Ok(Json(Ack::new()))
 }
 
 /// All favourites.
 async fn get_favorites(State(state): State<AppState>) -> ApiResult<Json<Vec<FavoriteItem>>> {
-    state.store.favorites().await.map(Json).map_err(ApiError::internal)
+    state
+        .store
+        .favorites()
+        .await
+        .map(Json)
+        .map_err(ApiError::internal)
 }
 
 /// Body of `POST /api/favorites`.
@@ -212,7 +242,11 @@ async fn toggle_favorite(
 
 /// Wipe all favourites.
 async fn clear_favorites(State(state): State<AppState>) -> ApiResult<Json<Ack>> {
-    state.store.clear_favorites().await.map_err(ApiError::internal)?;
+    state
+        .store
+        .clear_favorites()
+        .await
+        .map_err(ApiError::internal)?;
     Ok(Json(Ack::new()))
 }
 
