@@ -78,7 +78,6 @@ pub const APP_NAME: &str = "MovieBox";
 
 static TEST_SANDBOX_DIR: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
     let is_test_binary = cfg!(test)
-        || std::env::var_os("NEXTEST").is_some()
         || std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().and_then(|d| d.file_name()).map(|n| n == "deps"))
