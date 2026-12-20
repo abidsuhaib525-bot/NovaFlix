@@ -51,6 +51,18 @@ pub fn is_adaptive_source_url(url: &str) -> bool {
         || lower.contains("/dash/")
 }
 
+/// Whether a release mirror is a single file the browser can save directly.
+///
+/// The queue accepts adaptive manifests because yt-dlp/ffmpeg can mux them,
+/// but piping a raw `.mpd`/`.m3u8` playlist to `Content-Disposition: attachment`
+/// writes a tiny text file with a video extension. Direct browser downloads
+/// therefore only accept non-adaptive single-file mirrors.
+pub fn direct_downloadable(release: &crate::providers::models::Release) -> bool {
+    release.mirrors.first().is_some_and(|mirror| {
+        mirror.direct_file && !is_adaptive_source_url(&mirror.resolver_url)
+    })
+}
+
 /// Body of POST /api/downloads.
 #[derive(Debug, Deserialize)]
 pub struct StartDownload {
@@ -335,13 +347,13 @@ async fn direct_download(
         .and_then(|target_id| {
             releases
                 .iter()
-                .filter(|r| engine_downloadable(r))
+                .filter(|r| direct_downloadable(r))
                 .find(|r| r.resource_id.as_deref() == Some(target_id))
         })
         .or_else(|| {
             releases
                 .iter()
-                .filter(|r| engine_downloadable(r))
+                .filter(|r| direct_downloadable(r))
                 .min_by_key(|r| {
                     let height = r.resolution_u64();
                     match query.max_height.filter(|&h| h > 0) {
@@ -350,9 +362,11 @@ async fn direct_download(
                     }
                 })
         })
-        .or_else(|| releases.first())
         .ok_or_else(|| {
-            ApiError::BadRequest("No downloadable stream found for this title".into())
+            ApiError::BadRequest(
+                "This title is only available as an adaptive stream. Use the server queue download option instead."
+                    .into(),
+            )
         })?;
 
     let source = state
@@ -544,6 +558,52 @@ mod tests {
         assert!(is_adaptive_source_url("https://cdn.example/x/master.m3u8"));
         assert!(!is_adaptive_source_url("https://cdn.example/x/movie.mkv"));
         assert!(!is_adaptive_source_url("https://cdn.example/x/file.mp4"));
+    }
+
+    #[test]
+    fn direct_download_accepts_only_non_adaptive_single_files() {
+        use crate::providers::models::{ProviderKind, Release, SourceMirror};
+        let direct = Release {
+            provider: ProviderKind::MovieBox,
+            filename: "s".into(),
+            quality: None,
+            codec: None,
+            language: None,
+            size_bytes: None,
+            season: None,
+            episode: None,
+            mirrors: vec![SourceMirror {
+                label: "mirror".into(),
+                resolver_url: "https://cdn.example/x/movie.mp4".into(),
+                headers: vec![],
+                direct_file: true,
+            }],
+            resource_id: None,
+        };
+        assert!(direct_downloadable(&direct));
+
+        let adaptive = Release {
+            mirrors: vec![SourceMirror {
+                label: "mirror".into(),
+                resolver_url: "https://cdn.example/x/dash/590/index.mpd".into(),
+                headers: vec![],
+                direct_file: true,
+            }],
+            ..direct.clone()
+        };
+        assert!(!direct_downloadable(&adaptive));
+        assert!(engine_downloadable(&adaptive));
+
+        let page = Release {
+            mirrors: vec![SourceMirror {
+                label: "mirror".into(),
+                resolver_url: "https://cdn.example/x/file.mkv".into(),
+                headers: vec![],
+                direct_file: false,
+            }],
+            ..direct
+        };
+        assert!(!direct_downloadable(&page));
     }
 
     #[test]

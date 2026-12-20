@@ -59,6 +59,7 @@ export function Footer() {
             <ul className="space-y-2 text-[13px]">
               <li><Link to={paths.favorites()} className="text-fg-subtle hover:text-accent transition">Favorites / Watchlist</Link></li>
               <li><Link to={paths.history()} className="text-fg-subtle hover:text-accent transition">Watch History</Link></li>
+              <li><Link to={paths.downloads()} className="text-fg-subtle hover:text-accent transition">Downloads</Link></li>
               <li><Link to={paths.addons()} className="text-fg-subtle hover:text-accent transition">Addons & Catalogs</Link></li>
               <li><Link to={paths.settings()} className="text-fg-subtle hover:text-accent transition">Settings</Link></li>
             </ul>

@@ -26,6 +26,7 @@ import type {
   BrowsePresetKey,
   BrowseRail,
   CatalogItem,
+  DownloadSnapshot,
   FavoriteItem,
   HomeDeckResponse,
   HomepageTab,
@@ -75,6 +76,7 @@ export const keys = {
   favorites: () => ['favorites'] as const,
   settings: () => ['settings'] as const,
   addons: () => ['addons'] as const,
+  downloads: () => ['downloads'] as const,
   addonCatalog: (target: AddonCatalogTarget) =>
     ['addon-catalog', target.manifest_url, target.type, target.catalog_id] as const,
 } as const;
@@ -117,7 +119,74 @@ export function useStartDownload() {
   return useMutation({
     mutationFn: api.startDownload,
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['downloads'] });
+      void client.invalidateQueries({ queryKey: keys.downloads() });
+    },
+  });
+}
+
+/**
+ * Live snapshot of the server-side download queue.
+ *
+ * Polls faster while at least one transfer is active. The downloads page also
+ * subscribes to the SSE stream for smoother progress, but polling is the
+ * fallback that keeps the list correct after reconnects and mutations.
+ */
+export function useDownloads(enabled = true): UseQueryResult<DownloadSnapshot> {
+  return useQuery({
+    queryKey: keys.downloads(),
+    queryFn: api.downloads,
+    staleTime: 0,
+    enabled,
+    refetchInterval: (query) => ((query.state.data?.active ?? 0) > 0 ? 1_500 : 8_000),
+  });
+}
+
+export function usePauseDownload() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.pauseDownload(id),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.downloads() });
+    },
+  });
+}
+
+export function useResumeDownload() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.resumeDownload(id),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.downloads() });
+    },
+  });
+}
+
+export function useCancelDownload() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.cancelDownload(id),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.downloads() });
+    },
+  });
+}
+
+export function useDeleteDownload() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteDownload(id),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.downloads() });
+    },
+  });
+}
+
+export function useClearDownloads() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.clearDownloads(),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.downloads() });
     },
   });
 }

@@ -12,7 +12,7 @@
  * instead of erroring, so a hardcoded copy in the client could rot invisibly.
  */
 
-import { Clapperboard, Heart, History, Menu, Puzzle, Search, Settings, X } from 'lucide-react';
+import { Clapperboard, Download, Heart, History, Menu, Puzzle, Search, Settings, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 
@@ -28,6 +28,7 @@ import { useUiStore } from '@/store/ui';
 const ACTIONS = [
   { to: paths.favorites(), label: 'Favorites', icon: Heart },
   { to: paths.history(), label: 'History', icon: History },
+  { to: paths.downloads(), label: 'Downloads', icon: Download },
   { to: paths.addons(), label: 'Addons', icon: Puzzle },
   { to: paths.settings(), label: 'Settings', icon: Settings },
 ] as const;

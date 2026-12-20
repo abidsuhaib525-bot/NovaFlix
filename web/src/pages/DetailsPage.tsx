@@ -10,7 +10,7 @@
  * for a movie the URL stays bare.
  */
 
-import { ArrowLeft, Calendar, Check, ChevronDown, Clock, Download, Film, Grid, Heart, Languages, List, Play, Share2, Sparkles, Star, Tv, User, Users, Video, Volume2, X } from 'lucide-react';
+import { ArrowLeft, Calendar, Check, ChevronDown, Clock, Download, Film, Grid, Heart, Languages, List, Play, Server, Share2, Sparkles, Star, Tv, User, Users, Video, Volume2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -22,6 +22,7 @@ import {
   useBrowseRail,
   useDetails,
   useFavorites,
+  useStartDownload,
   useStreams,
   useToggleFavorite,
 } from '@/hooks/useCatalog';
@@ -433,6 +434,26 @@ function MetaRow({ item, seasonCount }: { item: MediaDetails; seasonCount: numbe
 /* Actions                                                                     */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Whether a release mirror is a single file the browser can save directly.
+ *
+ * Adaptive manifests (HLS/DASH) are playlists, not video files, so saving one
+ * with an anchor would write a tiny text file to disk. The server queue knows
+ * how to download them with yt-dlp/ffmpeg, so those releases are routed there.
+ */
+function isDirectDownloadable(release: Release): boolean {
+  const mirror = release.mirrors?.[0];
+  if (!mirror) return false;
+  const url = mirror.resolver_url.toLowerCase();
+  const adaptive =
+    url.endsWith('.mpd') ||
+    url.includes('/index.mpd') ||
+    url.endsWith('.m3u8') ||
+    url.includes('/hls/') ||
+    url.includes('/dash/');
+  return mirror.direct_file && !adaptive;
+}
+
 function ActionRow({
   item,
   provider,
@@ -454,9 +475,12 @@ function ActionRow({
   hasStreams?: boolean;
 }) {
   const notify = useUiStore((s) => s.notify);
+  const startDownload = useStartDownload();
   const [downloadStarted, setDownloadStarted] = useState(false);
+  const [serverQueued, setServerQueued] = useState(false);
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const [downloadFormat, setDownloadFormat] = useState<'mp4' | 'mkv'>('mp4');
+  const [downloadTarget, setDownloadTarget] = useState<'device' | 'server'>('device');
   const [showTrailer, setShowTrailer] = useState(false);
   const [trailerKey, setTrailerKey] = useState<string | null>(null);
 
@@ -556,8 +580,46 @@ function ActionRow({
     const resourceId = selectedRel?.resource_id ?? null;
     const height = selectedRel?.quality ? parseInt(selectedRel.quality, 10) || null : null;
     const targetFormat = formatToUse ?? downloadFormat;
+    const displayTitle = cleanTitle(item.title);
+    // Adaptive manifests (HLS/DASH) cannot be saved as a single file by the
+    // browser, so those releases always go through the server queue instead.
+    const effectiveTarget =
+      downloadTarget === 'device' && selectedRel && !isDirectDownloadable(selectedRel)
+        ? 'server'
+        : downloadTarget;
 
     setQualityMenuOpen(false);
+
+    if (effectiveTarget === 'server') {
+      startDownload.mutate(
+        {
+          subject_id: id,
+          provider,
+          title: item.title,
+          season,
+          episode,
+          resource_id: resourceId,
+          max_height: height,
+          format: targetFormat,
+          cover_url: item.poster_url,
+          release_year: item.year,
+        },
+        {
+          onSuccess: () => {
+            setServerQueued(true);
+            notify(
+              'success',
+              effectiveTarget !== downloadTarget
+                ? `Adaptive stream queued on server: "${displayTitle}" (${targetFormat.toUpperCase()}). Track it on the Downloads page.`
+                : `Queued on server: "${displayTitle}" (${targetFormat.toUpperCase()}). Track it on the Downloads page.`,
+            );
+            setTimeout(() => setServerQueued(false), 3000);
+          },
+          onError: notifyError,
+        },
+      );
+      return;
+    }
 
     // Direct browser local download: save directly to user's device Downloads folder
     const directUrl = api.directDownloadUrl({
@@ -571,7 +633,6 @@ function ActionRow({
       title: item.title,
     });
 
-    const displayTitle = cleanTitle(item.title);
     const anchor = document.createElement('a');
     anchor.href = directUrl;
     anchor.setAttribute('download', `${displayTitle}.${targetFormat}`);
@@ -711,20 +772,26 @@ function ActionRow({
           <button
             type="button"
             onClick={() => triggerDownload()}
-            disabled={downloadStarted}
-            className={`inline-flex cursor-pointer items-center gap-2 rounded-l-full py-3 pl-5 pr-3 text-[14px] font-semibold transition ${
-              downloadStarted
+            disabled={downloadStarted || serverQueued || startDownload.isPending}
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-l-full py-3 pl-5 pr-3 text-[14px] font-semibold transition disabled:cursor-wait ${
+              downloadStarted || serverQueued
                 ? 'bg-emerald-500/15 text-emerald-400'
                 : 'text-fg-default hover:text-accent'
             }`}
-            title="Download directly to your device (or click arrow for options)"
+            title={
+              downloadTarget === 'server'
+                ? 'Queue this download on the server (or click arrow for options)'
+                : 'Download directly to your device (or click arrow for options)'
+            }
           >
-            {downloadStarted ? (
+            {downloadStarted || serverQueued ? (
               <Check className="size-4 text-emerald-400" aria-hidden="true" />
             ) : (
               <Download className="size-4" aria-hidden="true" />
             )}
-            <span>{downloadStarted ? 'Downloading...' : 'Download'}</span>
+            <span>
+              {serverQueued ? 'Queued' : downloadStarted ? 'Downloading...' : 'Download'}
+            </span>
           </button>
 
             {/* Quality dropdown caret button */}
@@ -753,6 +820,42 @@ function ActionRow({
                 >
                   <X className="size-3.5" />
                 </button>
+              </div>
+
+              {/* Where the download runs: browser device or server queue */}
+              <div className="mb-3 rounded-xl border border-white/[0.08] bg-white/[0.04] p-2">
+                <div className="mb-1.5 flex items-center justify-between px-1">
+                  <span className="text-[11px] font-medium text-white/60">Save to:</span>
+                  <span className="text-[10px] font-semibold uppercase text-accent">
+                    {downloadTarget === 'server' ? 'Server queue' : 'This device'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-black/40 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setDownloadTarget('device')}
+                    className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-bold transition ${
+                      downloadTarget === 'device'
+                        ? 'bg-accent text-accent-contrast shadow-sm'
+                        : 'text-white/60 hover:bg-white/5 hover:text-white'
+                    }`}
+                  >
+                    <Download className="size-3.5" aria-hidden="true" />
+                    <span>Device</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDownloadTarget('server')}
+                    className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-bold transition ${
+                      downloadTarget === 'server'
+                        ? 'bg-accent text-accent-contrast shadow-sm'
+                        : 'text-white/60 hover:bg-white/5 hover:text-white'
+                    }`}
+                  >
+                    <Server className="size-3.5" aria-hidden="true" />
+                    <span>Server queue</span>
+                  </button>
+                </div>
               </div>
 
               {/* Format Switcher (MP4 vs MKV) */}
@@ -812,7 +915,7 @@ function ActionRow({
                       </p>
                     </div>
                     <span className="text-[11px] font-bold text-accent">
-                      Download .{downloadFormat}
+                      {downloadTarget === 'server' ? 'Queue' : 'Download'} .{downloadFormat}
                     </span>
                   </button>
                 ) : (
@@ -851,7 +954,7 @@ function ActionRow({
                           </span>
                         )}
                         <span className="text-[10px] font-bold text-accent opacity-0 group-hover:opacity-100">
-                          Download .{downloadFormat}
+                          {downloadTarget === 'server' ? 'Queue' : 'Download'} .{downloadFormat}
                         </span>
                       </div>
                     </button>
@@ -859,6 +962,20 @@ function ActionRow({
                 })
               )}
             </div>
+
+            {downloadTarget === 'server' && (
+              <p className="mt-2.5 px-1 text-[10.5px] leading-relaxed text-white/45">
+                Runs on the server with pause and resume. Follow progress on the{' '}
+                <Link
+                  to={paths.downloads()}
+                  onClick={() => setQualityMenuOpen(false)}
+                  className="font-semibold text-accent hover:underline"
+                >
+                  Downloads page
+                </Link>
+                .
+              </p>
+            )}
           </div>
           )}
         </div>
