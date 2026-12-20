@@ -16,7 +16,9 @@ import { PosterCard } from '@/components/media/PosterCard';
 import { useSearch } from '@/hooks/useCatalog';
 import type { ProviderKind } from '@/types';
 
-const PAGE_SIZE = 30;
+// Upstream search pages hold ~15-20 items (MovieBox asks for 15 per page),
+// so a 30-item threshold would hide the Next button forever.
+const PAGE_SIZE_MIN = 10;
 
 const PROVIDER_OPTIONS: { kind: ProviderKind; label: string; tag: string }[] = [
   { kind: 'moviebox', label: 'MovieBox', tag: 'Global Cinema (Default)' },
@@ -63,15 +65,7 @@ export function SearchPage() {
   const isLoading = results.isPending || (shouldTryCleaned && fallbackResults.isPending);
   const isError = results.isError && (!shouldTryCleaned || fallbackResults.isError);
   const error = results.error || fallbackResults.error;
-  const hasMore = items.length >= PAGE_SIZE - 6;
-
-  // Reset any obsolete local storage override that breaks global searches
-  useEffect(() => {
-    const stored = localStorage.getItem('novaflix_active_provider');
-    if (!stored || stored === 'dramachi') {
-      localStorage.setItem('novaflix_active_provider', 'moviebox');
-    }
-  }, []);
+  const hasMore = items.length >= PAGE_SIZE_MIN;
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -91,7 +85,6 @@ export function SearchPage() {
       provider: nextProvider,
       page: '1',
     });
-    localStorage.setItem('novaflix_active_provider', nextProvider);
   };
 
   if (query.length === 0) {

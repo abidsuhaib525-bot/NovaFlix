@@ -10,11 +10,14 @@
 import { Clapperboard } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
-import { useHealth } from '@/hooks/useCatalog';
+import { useHealth, useHomepageTabs } from '@/hooks/useCatalog';
+import { selectHomeTabs } from '@/lib/homeTabs';
 import { paths } from '@/lib/routes';
 
 export function Footer() {
   const { data: health } = useHealth();
+  const { data: tabs } = useHomepageTabs();
+  const browseTabs = selectHomeTabs(tabs).browse;
 
   return (
     <footer className="mt-24 border-t border-white/[0.08] bg-[#07070a]/80 backdrop-blur-md">
@@ -41,10 +44,13 @@ export function Footer() {
             <h4 className="mb-3 text-[12px] font-bold uppercase tracking-wider text-white/80">Navigation</h4>
             <ul className="space-y-2 text-[13px]">
               <li><Link to={paths.home()} className="text-fg-subtle hover:text-accent transition">Home</Link></li>
-              <li><Link to={paths.tab('19')} className="text-fg-subtle hover:text-accent transition">Hollywood Blockbusters</Link></li>
-              <li><Link to={paths.tab('2')} className="text-fg-subtle hover:text-accent transition">Bollywood & Hindi</Link></li>
-              <li><Link to={paths.tab('5')} className="text-fg-subtle hover:text-accent transition">TV Series</Link></li>
-              <li><Link to={paths.tab('8')} className="text-fg-subtle hover:text-accent transition">Anime</Link></li>
+              {browseTabs.map((tab) => (
+                <li key={tab.id}>
+                  <Link to={paths.tab(tab.id)} className="text-fg-subtle hover:text-accent transition">
+                    {tab.label}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </div>
 

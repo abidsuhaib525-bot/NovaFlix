@@ -17,4 +17,5 @@ pub mod providers;
 pub mod proxy;
 pub mod service;
 pub mod store;
+pub mod upstream_config;
 pub mod util;

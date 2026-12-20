@@ -1,84 +1,38 @@
-name: Blitz Cloud Keepalive 24/7 (Real Browser Engine)
+name: Backend Keepalive
 
+# Optional: only needed on hosts that sleep when idle (e.g. Hugging Face Spaces
+# free CPU, Render free web services). Set the repository variable
+# KEEPALIVE_URL to your deployment's HTTPS origin (no /api suffix), e.g.
+# https://your-space.hf.space — nothing is hardcoded here.
 on:
   schedule:
-    # Run every 15 minutes (Blitz Cloud Free plan sleeps after 30 mins of no browser visitors)
-    - cron: '*/15 * * * *'
+    - cron: '*/14 * * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   keepalive:
-    name: Emulate Real Browser Session & Wakeup
+    name: Ping backend health endpoint
     runs-on: ubuntu-latest
+    env:
+      KEEPALIVE_URL: ${{ vars.KEEPALIVE_URL }}
     steps:
-      - name: Setup Node.js Environment
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Document Navigation Curl Ping
+      - name: Check configuration
+        if: env.KEEPALIVE_URL == ''
+        run: echo "KEEPALIVE_URL repository variable is not set; skipping keepalive."
+      - name: Ping /api/health
+        if: env.KEEPALIVE_URL != ''
         run: |
-          echo "=== Step 1: Document Navigation Ping with Chrome Headers ==="
-          curl -s -o /dev/null -w "Root Status: %{http_code}\n" \
-            -H "Sec-Fetch-Dest: document" \
-            -H "Sec-Fetch-Mode: navigate" \
-            -H "Sec-Fetch-Site: none" \
-            -H "Sec-Fetch-User: ?1" \
-            -H "Upgrade-Insecure-Requests: 1" \
-            -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8" \
-            -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" \
-            https://123.fluxcode.blitz.cloud/
-
-          echo "Pinging /api/health directly..."
-          curl -s -o /dev/null -w "Health Status: %{http_code}\n" \
-            -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" \
-            https://123.fluxcode.blitz.cloud/api/health
-
-      - name: Run Headless Chromium via Playwright
-        run: |
-          echo "=== Step 2: Launch Real Chromium Engine (Runs Turnstile & Beacon Scripts) ==="
-          npm init -y
-          npm install playwright
-          npx playwright install --with-deps chromium
-          node -e '
-          const { chromium } = require("playwright");
-          (async () => {
-            console.log("Launching Chromium engine...");
-            const browser = await chromium.launch({ headless: true });
-            const context = await browser.newContext({
-              userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-              viewport: { width: 1280, height: 720 }
-            });
-            const page = await context.newPage();
-            
-            console.log("Opening https://123.fluxcode.blitz.cloud/ as real browser...");
-            const response = await page.goto("https://123.fluxcode.blitz.cloud/", {
-              waitUntil: "networkidle",
-              timeout: 60000
-            });
-            console.log("Navigation response status:", response ? response.status() : "no-response");
-            
-            // Wait 8 seconds to allow Cloudflare Turnstile & Blitz beacon scripts to report back
-            await page.waitForTimeout(8000);
-            
-            const title = await page.title();
-            console.log("Rendered Page Title:", title);
-            
-            // Call API health from within the genuine browser session
-            const health = await page.evaluate(async () => {
-              try {
-                const res = await fetch("/api/health");
-                return await res.json();
-              } catch (err) {
-                return { error: String(err) };
-              }
-            });
-            console.log("Health Check Result:", JSON.stringify(health));
-            
-            await browser.close();
-            console.log("SUCCESS: Blitz Cloud container verified awake and 30-min idle timer reset!");
-          })().catch(err => {
-            console.error("Keepalive execution error:", err);
-            process.exit(1);
-          });
-          '
+          url="${KEEPALIVE_URL%/}/api/health"
+          for attempt in 1 2 3; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 "$url" || true)
+            echo "attempt $attempt -> $url : HTTP $code"
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Backend did not return 200 from $url"
+          exit 1

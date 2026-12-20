@@ -27,6 +27,9 @@ const WatchPage = lazy(() => import('@/pages/WatchPage').then((m) => ({ default:
 const FavoritesPage = lazy(() =>
   import('@/pages/FavoritesPage').then((m) => ({ default: m.FavoritesPage })),
 );
+const LibraryPage = lazy(() =>
+  import('@/pages/LibraryPage').then((m) => ({ default: m.LibraryPage })),
+);
 const HistoryPage = lazy(() =>
   import('@/pages/HistoryPage').then((m) => ({ default: m.HistoryPage })),
 );
@@ -131,7 +134,7 @@ export function App() {
 
             <Route path="/favorites" element={<FavoritesPage />} />
             <Route path="/history" element={<HistoryPage />} />
-            <Route path="/library" element={<FavoritesPage />} />
+            <Route path="/library" element={<LibraryPage />} />
             <Route path="/downloads" element={<Navigate to="/" replace />} />
             <Route path="/addons" element={<AddonsPage />} />
             <Route path="/settings" element={<SettingsPage />} />

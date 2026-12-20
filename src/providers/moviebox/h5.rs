@@ -1,26 +1,59 @@
 use crate::providers::models::{ProviderKind, Release, SourceMirror};
 use crate::providers::moviebox::client::ScraperError;
+use crate::upstream_config::{self, MovieBoxUpstream};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ORIGIN, REFERER, USER_AGENT};
 use serde_json::Value;
 
-pub const H5_API_BASE: &str = "https://h5-api.aoneroom.com/wefeed-h5api-bff";
-pub const DEFAULT_H5_UA: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36";
-pub const DEFAULT_REFERER: &str = "https://moviebox.ph/";
-pub const DEFAULT_ORIGIN: &str = "https://moviebox.ph";
-pub const FALLBACK_PLAYER_DOMAIN: &str = "https://mzfi.me";
+fn insert_str(headers: &mut HeaderMap, name: reqwest::header::HeaderName, value: &str) {
+    if let Ok(parsed) = HeaderValue::from_str(value) {
+        headers.insert(name, parsed);
+    }
+}
 
-pub fn build_h5_headers() -> HeaderMap {
+fn build_h5_headers_for(cfg: &MovieBoxUpstream) -> HeaderMap {
     let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_H5_UA));
-    headers.insert(REFERER, HeaderValue::from_static(DEFAULT_REFERER));
-    headers.insert(ORIGIN, HeaderValue::from_static(DEFAULT_ORIGIN));
+    insert_str(&mut headers, USER_AGENT, &cfg.h5_user_agent);
+    insert_str(&mut headers, REFERER, &cfg.h5_referer);
+    let origin = cfg.h5_referer.trim_end_matches('/');
+    insert_str(&mut headers, ORIGIN, origin);
     headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
     headers.insert(
         "X-Client-Info",
         HeaderValue::from_static(r#"{"timezone":"Asia/Dhaka"}"#),
     );
     headers.insert("X-Request-Lang", HeaderValue::from_static("en"));
+    headers
+}
+
+pub fn build_h5_headers() -> HeaderMap {
+    build_h5_headers_for(&upstream_config::moviebox())
+}
+
+fn build_player_headers_for(
+    cfg: &MovieBoxUpstream,
+    domain: &str,
+    detail_path: &str,
+    subject_id: &str,
+    season: usize,
+    episode: usize,
+) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    insert_str(&mut headers, USER_AGENT, &cfg.h5_user_agent);
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    headers.insert(
+        "Accept-Language",
+        HeaderValue::from_static("en-US,en;q=0.9"),
+    );
+    headers.insert(
+        "X-Client-Info",
+        HeaderValue::from_static(r#"{"timezone":"Asia/Dhaka"}"#),
+    );
+
+    let referer = format!(
+        "{}/spa/videoPlayPage/movies/{}?id={}&type=/movie/detail&detailSe={}&detailEp={}&lang=en",
+        domain, detail_path, subject_id, season, episode
+    );
+    insert_str(&mut headers, REFERER, &referer);
     headers
 }
 
@@ -31,29 +64,26 @@ pub fn build_player_headers(
     season: usize,
     episode: usize,
 ) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_H5_UA));
-    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-    headers.insert("Accept-Language", HeaderValue::from_static("en-US,en;q=0.9"));
-    headers.insert(
-        "X-Client-Info",
-        HeaderValue::from_static(r#"{"timezone":"Asia/Dhaka"}"#),
-    );
-
-    let referer = format!(
-        "{}/spa/videoPlayPage/movies/{}?id={}&type=/movie/detail&detailSe={}&detailEp={}&lang=en",
-        domain, detail_path, subject_id, season, episode
-    );
-    if let Ok(val) = HeaderValue::from_str(&referer) {
-        headers.insert(REFERER, val);
-    }
-    headers
+    build_player_headers_for(
+        &upstream_config::moviebox(),
+        domain,
+        detail_path,
+        subject_id,
+        season,
+        episode,
+    )
 }
 
 /// Dynamically resolves the active media player gateway domain.
 pub async fn fetch_player_domain(client: &reqwest::Client) -> String {
-    let url = format!("{}/media-player/get-domain", H5_API_BASE);
-    let resp = client.get(&url).headers(build_h5_headers()).send().await;
+    let cfg = upstream_config::moviebox();
+    let base = cfg.h5_api_base.trim_end_matches('/');
+    let url = format!("{}/media-player/get-domain", base);
+    let resp = client
+        .get(&url)
+        .headers(build_h5_headers_for(&cfg))
+        .send()
+        .await;
 
     if let Ok(r) = resp {
         if let Ok(json) = r.json::<Value>().await {
@@ -66,7 +96,9 @@ pub async fn fetch_player_domain(client: &reqwest::Client) -> String {
         }
     }
 
-    FALLBACK_PLAYER_DOMAIN.to_string()
+    cfg.h5_player_fallback_domain
+        .trim_end_matches('/')
+        .to_string()
 }
 
 /// Fetches detailPath and title for a given subjectId from the H5 API.
@@ -74,10 +106,12 @@ pub async fn fetch_h5_detail(
     client: &reqwest::Client,
     subject_id: &str,
 ) -> Result<Option<(String, String)>, ScraperError> {
-    let url = format!("{}/detail?subjectId={}", H5_API_BASE, subject_id);
+    let cfg = upstream_config::moviebox();
+    let base = cfg.h5_api_base.trim_end_matches('/');
+    let url = format!("{}/detail?subjectId={}", base, subject_id);
     let resp = client
         .get(&url)
-        .headers(build_h5_headers())
+        .headers(build_h5_headers_for(&cfg))
         .send()
         .await
         .map_err(ScraperError::Reqwest)?;
@@ -105,6 +139,11 @@ pub async fn fetch_h5_detail(
 }
 
 /// Resolves direct CDN streams using the official Web H5 API gateway.
+///
+/// The gateway may hand back per-stream signing fields (`signCookie` and the
+/// header name `signHeaderKey`); when present they are attached to the mirror
+/// so the proxy forwards them to the CDN. The player domain itself is always
+/// resolved live first, with the configured fallback only as a last resort.
 pub async fn fetch_h5_streams(
     client: &reqwest::Client,
     subject_id: &str,
@@ -116,13 +155,21 @@ pub async fn fetch_h5_streams(
         return Ok(Vec::new());
     };
 
+    let cfg = upstream_config::moviebox();
     let domain = fetch_player_domain(client).await;
     let play_url = format!(
         "{}/wefeed-h5api-bff/subject/play?subjectId={}&se={}&ep={}&detailPath={}",
         domain, subject_id, season, episode, detail_path
     );
 
-    let headers = build_player_headers(&domain, &detail_path, subject_id, season, episode);
+    let headers = build_player_headers_for(
+        &cfg,
+        &domain,
+        &detail_path,
+        subject_id,
+        season,
+        episode,
+    );
     let resp = client
         .get(&play_url)
         .headers(headers)
@@ -135,7 +182,7 @@ pub async fn fetch_h5_streams(
     let streams = data.get("streams").and_then(|s| s.as_array());
 
     let mut releases = Vec::new();
-    let user_agent = DEFAULT_H5_UA.to_string();
+    let user_agent = cfg.h5_user_agent.clone();
 
     if let Some(stream_arr) = streams {
         for s in stream_arr {
@@ -187,13 +234,29 @@ pub async fn fetch_h5_streams(
                 }
             });
 
+            let sign_cookie = s
+                .get("signCookie")
+                .and_then(|c| c.as_str())
+                .unwrap_or("")
+                .trim();
+            let sign_header_key = s
+                .get("signHeaderKey")
+                .and_then(|h| h.as_str())
+                .unwrap_or("")
+                .trim();
+
+            let mut mirror_headers = vec![
+                ("Referer".to_string(), format!("{}/", domain)),
+                ("User-Agent".to_string(), user_agent.clone()),
+            ];
+            if !sign_header_key.is_empty() && !sign_cookie.is_empty() {
+                mirror_headers.push((sign_header_key.to_string(), sign_cookie.to_string()));
+            }
+
             let mirror = SourceMirror {
                 label: format!("MovieBox H5 ({quality})"),
                 resolver_url: url.to_string(),
-                headers: vec![
-                    ("Referer".to_string(), format!("{domain}/")),
-                    ("User-Agent".to_string(), user_agent.clone()),
-                ],
+                headers: mirror_headers,
                 direct_file: true,
             };
 

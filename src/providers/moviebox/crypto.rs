@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
-const DEFAULT_SECRET_BYTES: &[u8] = b"\xef\xa8\x91\x97\x4e\xec\xd3\x14\x8d\xf6\x3a\xa6\x11\x60\x2d\xef\xd1\x01\x25\x9b\xa5\x21\x02\x2c\x57\xae\x05\x66\xbd\x8e";
 const SIGNATURE_BODY_MAX_BYTES: usize = 102_400;
 
 type HmacMd5 = Hmac<Md5>;
@@ -30,6 +29,46 @@ pub fn generate_x_client_token(ts: u64) -> String {
     let reversed_ts: String = ts_str.chars().rev().collect();
     let hash_val = crate::cache::md5_hex_bytes(reversed_ts.as_bytes());
     format!("{},{}", ts_str, hash_val)
+}
+
+fn build_tag_stamp(ts_ms: u64, rand_part: u32) -> String {
+    format!("{}{:03}000{}", ts_ms / 1000, ts_ms % 1000, rand_part)
+}
+
+fn build_tag_for_cert(ts_ms: u64, rand_part: u32, cert_sha256_hex: &str, salt: &str) -> String {
+    let stamp = build_tag_stamp(ts_ms, rand_part);
+    let hash = crate::cache::md5_hex_bytes(
+        format!("{}{}{}", cert_sha256_hex, salt, stamp).as_bytes(),
+    );
+    format!("{}.{}", stamp, hash)
+}
+
+/// Build the `x-client-build` stamp from the configured stock certificate hash
+/// and salt. Upstream binds this tag into both the `x-client-build` header and
+/// the `X-Client-Build` field of `x-client-info`.
+pub fn generate_x_client_build(ts_ms: u64) -> String {
+    use rand::RngExt;
+    let mut rng = rand::rng();
+    let cfg = crate::upstream_config::moviebox();
+    build_tag_for_cert(
+        ts_ms,
+        rng.random_range(0..1000),
+        &cfg.client_build_cert_sha256,
+        &cfg.client_build_salt,
+    )
+}
+
+fn client_info_with_build_tag(client_info: &str, tag: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(client_info) else {
+        return client_info.to_string();
+    };
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert(
+            "X-Client-Build".to_string(),
+            serde_json::Value::String(tag.to_string()),
+        );
+    }
+    serde_json::to_string(&value).unwrap_or_else(|_| client_info.to_string())
 }
 
 fn sorted_query_string(url: &str) -> String {
@@ -111,8 +150,25 @@ pub fn generate_x_tr_signature(
     body: Option<&str>,
     timestamp_ms: u64,
 ) -> String {
+    let secret = crate::upstream_config::hex_to_bytes(
+        &crate::upstream_config::moviebox().mobile_secret_hex,
+    );
+    generate_x_tr_signature_with_secret(
+        &secret, method, accept, content_type, url, body, timestamp_ms,
+    )
+}
+
+fn generate_x_tr_signature_with_secret(
+    secret: &[u8],
+    method: &str,
+    accept: Option<&str>,
+    content_type: Option<&str>,
+    url: &str,
+    body: Option<&str>,
+    timestamp_ms: u64,
+) -> String {
     let canonical = build_canonical_string(method, accept, content_type, url, body, timestamp_ms);
-    let Ok(mut mac) = HmacMd5::new_from_slice(DEFAULT_SECRET_BYTES) else {
+    let Ok(mut mac) = HmacMd5::new_from_slice(secret) else {
         log::warn!("moviebox signature fallback: invalid HMAC key material");
         return format!("{}|2|", timestamp_ms);
     };
@@ -140,8 +196,29 @@ pub fn build_signed_headers(
     let content_type = "application/json";
 
     let client_token = generate_x_client_token(ts);
-    let signature =
-        generate_x_tr_signature(method, Some(accept), Some(content_type), url, body, ts);
+    let (secret, cert_sha256, salt) = {
+        let cfg = crate::upstream_config::moviebox();
+        (
+            crate::upstream_config::hex_to_bytes(&cfg.mobile_secret_hex),
+            cfg.client_build_cert_sha256,
+            cfg.client_build_salt,
+        )
+    };
+    let signature = generate_x_tr_signature_with_secret(
+        &secret,
+        method,
+        Some(accept),
+        Some(content_type),
+        url,
+        body,
+        ts,
+    );
+    let build_tag = {
+        use rand::RngExt;
+        let rand_part = rand::rng().random_range(0..1000);
+        build_tag_for_cert(ts, rand_part, &cert_sha256, &salt)
+    };
+    let client_info = client_info_with_build_tag(client_info, &build_tag);
 
     let mut headers = reqwest::header::HeaderMap::new();
 
@@ -161,8 +238,13 @@ pub fn build_signed_headers(
     );
     insert_header(
         &mut headers,
+        reqwest::header::HeaderName::from_static("x-client-build"),
+        &build_tag,
+    );
+    insert_header(
+        &mut headers,
         reqwest::header::HeaderName::from_static("x-client-info"),
-        client_info,
+        &client_info,
     );
     insert_header(
         &mut headers,
@@ -203,7 +285,8 @@ pub(crate) fn generate_client_info_and_ua() -> (String, String) {
         ("M2012K11AG", "Redmi"),
         ("M2007J20CG", "Redmi"),
     ];
-    let version_codes = [50020117, 50020118, 50020119, 50020120, 50020121];
+    let cfg = crate::upstream_config::moviebox();
+    let version_codes = cfg.version_codes;
     let network_types = ["NETWORK_WIFI", "NETWORK_MOBILE"];
     let timezones = [
         "Asia/Kolkata",
@@ -222,13 +305,13 @@ pub(crate) fn generate_client_info_and_ua() -> (String, String) {
     let device_id = random_hex(32);
 
     let user_agent = format!(
-        "com.community.oneroom/{} (Linux; U; Android {}; en_US; {}; Build/{}; Cronet/135.0.7012.3)",
-        version_code, android.0, device.0, android.1
+        "{}/{} (Linux; U; Android {}; en_US; {}; Build/{}; Cronet/{})",
+        cfg.package_name, version_code, android.0, device.0, android.1, cfg.cronet_version
     );
 
     let client_info = format!(
-        r#"{{"package_name":"com.community.oneroom","version_name":"4.0.01.0813.03","version_code":{},"os":"android","os_version":"{}","install_ch":"ps","device_id":"{}","install_store":"ps","gaid":"{}","brand":"{}","model":"{}","system_language":"en","net":"{}","region":"US","timezone":"{}","sp_code":"40401","X-Play-Mode":"2"}}"#,
-        version_code, android.0, device_id, gaid, device.1, device.0, network, timezone
+        r#"{{"package_name":"{}","version_name":"{}","version_code":{},"os":"android","os_version":"{}","install_ch":"ps","device_id":"{}","install_store":"ps","gaid":"{}","brand":"{}","model":"{}","system_language":"en","net":"{}","region":"US","timezone":"{}","sp_code":"40401","X-Play-Mode":"2"}}"#,
+        cfg.package_name, cfg.version_name, version_code, android.0, device_id, gaid, device.1, device.0, network, timezone
     );
 
     (user_agent, client_info)
@@ -287,6 +370,16 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0], "1700000000000");
         assert_eq!(parts[1].len(), 32);
+    }
+
+    #[test]
+    fn test_generate_x_client_build_stamp_format() {
+        let build = generate_x_client_build(1700000000123);
+        let (stamp, hash) = build.split_once('.').expect("stamp.hash");
+        assert!(stamp.len() >= 17, "stamp was {stamp}");
+        assert!(stamp.starts_with("1700000000123"));
+        assert_eq!(hash.len(), 32);
+        assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]

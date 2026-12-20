@@ -48,11 +48,14 @@ function qs(params: Query): string {
   return s ? `?${s}` : '';
 }
 
+// Empty means "same origin": the backend serves both the SPA and /api, or the
+// hosting platform proxies /api to the backend. Only set VITE_API_BASE_URL for
+// split deployments where the API lives on a different HTTPS origin.
 export const API_BASE = (
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ||
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_URL ||
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_BACKEND_URL ||
-  (typeof window !== 'undefined' && window.location.hostname.includes('vercel.app') ? 'https://123.fluxcode.blitz.cloud' : '')
+  ''
 ).replace(/\/+$/, '');
 
 export function resolveUrl(path: string): string {
@@ -76,7 +79,7 @@ async function request<T>(path: string, init?: RequestInit, maxRetries = 2): Pro
         },
       });
 
-      // Blitz Cloud wake-up returns 502/503/504 while container is scaling up
+      // 502/503/504 usually mean a cold-starting or briefly unavailable host.
       if ([502, 503, 504].includes(res.status)) {
         isTransientError = true;
       }
@@ -86,13 +89,13 @@ async function request<T>(path: string, init?: RequestInit, maxRetries = 2): Pro
 
     if (isTransientError && attempt < maxRetries) {
       attempt++;
-      // Wait 2.5s on first retry, 4s on second retry to let the Blitz container wake up
+      // Short linear backoff: 2s on the first retry, 4s on the second.
       await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
       continue;
     }
 
     if (!res || isTransientError) {
-      throw new ApiError('Cannot reach the NovaFlixZone server. Is it running?', 0);
+      throw new ApiError('Cannot reach the NovaFlix server. Is the backend running?', 0);
     }
 
     if (!res.ok) {
@@ -201,8 +204,16 @@ export const api = {
   resolveUrl: (path: string) => resolveUrl(path),
 
   /* Playback ------------------------------------------------------------- */
-  createPlaybackSession: (source: PlaybackSource) =>
-    post<PlaybackSessionResponse>('/api/playback/session', source),
+  createPlaybackSession: async (source: PlaybackSource): Promise<PlaybackSessionResponse> => {
+    const session = await post<PlaybackSessionResponse>('/api/playback/session', source);
+    // The backend returns root-relative proxy paths. Resolve them against
+    // API_BASE so playback also works when the API is on a separate origin.
+    return {
+      ...session,
+      manifest_url: resolveUrl(session.manifest_url),
+      proxy_base: resolveUrl(session.proxy_base),
+    };
+  },
 
   /* Library -------------------------------------------------------------- */
   history: () => get<WatchHistoryItem[]>('/api/history'),

@@ -18,6 +18,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 
 import { SearchBar } from '@/components/layout/SearchBar';
 import { useHomepageTabs } from '@/hooks/useCatalog';
+import { selectHomeTabs } from '@/lib/homeTabs';
 import { paths } from '@/lib/routes';
 import { useUiStore } from '@/store/ui';
 
@@ -56,24 +57,8 @@ export function TopNav() {
 
   const actions = ACTIONS;
 
-  // Categorized navigation tabs: Hollywood (19), Bollywood (2), TV Series (5), Anime (8)
-  const navTabs = (() => {
-    const desired = [
-      { id: '19', fallbackLabel: 'Hollywood' },
-      { id: '2', fallbackLabel: 'Bollywood' },
-      { id: '5', fallbackLabel: 'TV Series' },
-      { id: '8', fallbackLabel: 'Anime' },
-    ];
-    return desired.map(({ id, fallbackLabel }) => {
-      const found = tabs.find((t) => t.id === id);
-      return {
-        id,
-        label: id === '19' ? 'Hollywood' : id === '2' ? 'Bollywood' : (found?.label ?? fallbackLabel),
-        blurb: found?.blurb ?? '',
-        mature: false,
-      };
-    });
-  })();
+  // Resolve the upstream tab ids once; the server owns the tab list.
+  const navTabs = selectHomeTabs(tabs).browse;
 
   return (
     <header

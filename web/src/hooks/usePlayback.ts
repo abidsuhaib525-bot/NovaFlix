@@ -197,14 +197,15 @@ export function usePlayback({
     let cancelled = false;
     setSetup(undefined);
 
-    // Timeout guard so the UI never hangs indefinitely if the backend or proxy network stalls
+    // Timeout guard so the UI never hangs indefinitely if the backend or proxy network stalls.
+    // 30s leaves room for cold-starting free hosts to wake and the proxy to connect.
     const timeoutTimer = setTimeout(() => {
       if (!cancelled) {
-        console.warn('Playback session creation timed out after 12s for key:', key);
+        console.warn('Playback session creation timed out after 30s for key:', key);
         sessionKeyRef.current = null;
         setSetup(null);
       }
-    }, 12000);
+    }, 30000);
 
     api
       .createPlaybackSession({

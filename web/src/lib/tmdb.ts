@@ -5,7 +5,12 @@
  * and per-episode backdrop images exactly like Movnix.
  */
 
-const TMDB_API_KEY = '4e44d9029b1270a757cddc766a1bcb63';
+// Optional metadata enrichment. Supply your own key via VITE_TMDB_API_KEY at
+// build time; when unset, TMDB-backed extras are skipped cleanly instead of
+// shipping a key in the public bundle.
+const TMDB_API_KEY = (
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_TMDB_API_KEY ?? ''
+).trim();
 const BASE_URL = 'https://api.themoviedb.org/3';
 
 export interface CastMember {
@@ -41,6 +46,7 @@ export async function searchTmdbMedia(title: string, year?: string | null, isTv 
   if (searchCache.has(cacheKey)) {
     return searchCache.get(cacheKey)!;
   }
+  if (!TMDB_API_KEY) return null;
 
   try {
     const type = isTv ? 'tv' : 'movie';
@@ -76,6 +82,7 @@ export async function fetchTmdbCast(tmdbId: number, isTv = true): Promise<CastMe
   if (creditsCache.has(cacheKey)) {
     return creditsCache.get(cacheKey)!;
   }
+  if (!TMDB_API_KEY) return [];
 
   try {
     const type = isTv ? 'tv' : 'movie';
@@ -109,6 +116,7 @@ export async function fetchTmdbSeasonEpisodes(
   if (seasonCache.has(cacheKey)) {
     return seasonCache.get(cacheKey)!;
   }
+  if (!TMDB_API_KEY) return new Map();
 
   const episodeMap = new Map<number, TmdbEpisodeMeta>();
   try {
@@ -176,6 +184,7 @@ export async function fetchTmdbSeasonEpisodes(
 }
 
 export async function fetchTmdbTrailer(tmdbId: number, isTv = true): Promise<string | null> {
+  if (!TMDB_API_KEY) return null;
   try {
     const type = isTv ? 'tv' : 'movie';
     const url = `${BASE_URL}/${type}/${tmdbId}/videos?api_key=${TMDB_API_KEY}`;

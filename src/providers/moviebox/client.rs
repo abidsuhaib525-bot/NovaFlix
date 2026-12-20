@@ -7,16 +7,6 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-const HOST_POOL: &[&str] = &[
-    "https://api6.aoneroom.com",
-    "https://api4.aoneroom.com",
-    "https://api3.aoneroom.com",
-    "https://api5.aoneroom.com",
-    "https://api.inmoviebox.com",
-    "https://api4sg.aoneroom.com",
-    "https://api6sg.aoneroom.com",
-];
-
 const RETRY_STATUS_CODES: &[u16] = &[403, 406, 407, 429, 500, 502, 503, 504];
 
 #[derive(thiserror::Error, Debug)]
@@ -177,6 +167,24 @@ impl MovieBoxClient {
         clear_persisted_session();
     }
 
+    /// Drop the session only if it is still the token that failed.
+    ///
+    /// Two concurrent requests sharing one stale token must not have the second
+    /// one clear the fresh session the first one just obtained.
+    fn invalidate_if_matches(&self, sent_token: &str) {
+        let mut write_guard = self.session.write().unwrap_or_else(|e| e.into_inner());
+        let still_current = write_guard
+            .as_ref()
+            .is_some_and(|session| session.token == sent_token);
+        if still_current {
+            *write_guard = None;
+        }
+        drop(write_guard);
+        if still_current {
+            clear_persisted_session();
+        }
+    }
+
     async fn absorb_x_user(&self, headers: &reqwest::header::HeaderMap) {
         let Some(x_user_val) = headers.get("x-user") else {
             return;
@@ -228,13 +236,13 @@ impl MovieBoxClient {
             .await
         {
             Err(ScraperError::ApiStatus(401 | 403 | 441)) => {
-                self.invalidate_session();
+                self.invalidate_if_matches(&token);
                 let fresh_token = self.ensure_session().await?;
                 self.request_hosts(method, path_and_query, body, Some(&fresh_token))
                     .await
             }
             Err(ScraperError::HostsExhausted) => {
-                self.invalidate_session();
+                self.invalidate_if_matches(&token);
                 let fresh_token = self.ensure_session().await?;
                 self.request_hosts(method, path_and_query, body, Some(&fresh_token))
                     .await
@@ -243,6 +251,99 @@ impl MovieBoxClient {
         }
     }
 
+    /// One host attempt. Kept as its own future so hedged requests can race.
+    async fn attempt_host(
+        &self,
+        idx: usize,
+        host: &str,
+        method: &str,
+        path_and_query: &str,
+        body: Option<&str>,
+        auth_token: Option<&str>,
+    ) -> (usize, Result<Value, ScraperError>) {
+        let base = host.trim_end_matches('/');
+        let url = format!("{}{}", base, path_and_query);
+
+        let headers = build_signed_headers(
+            method,
+            &url,
+            body,
+            auth_token,
+            &self.user_agent,
+            &self.client_info,
+            &self.spoofed_ip,
+        );
+
+        let mut builder = match method {
+            "POST" => self.client.post(&url),
+            _ => self.client.get(&url),
+        };
+
+        builder = builder.headers(headers);
+        if let Some(b) = body {
+            builder = builder.body(b.to_string());
+        }
+
+        match builder.send().await {
+            Ok(resp) => {
+                self.absorb_x_user(resp.headers()).await;
+                let status = resp.status().as_u16();
+
+                if RETRY_STATUS_CODES.contains(&status) {
+                    log::warn!(
+                        "moviebox host {idx} returned retryable status {status}: {}",
+                        crate::logging::sanitize_url(&url)
+                    );
+                    self.advance_past(idx);
+                    return (idx, Err(ScraperError::ApiStatus(status)));
+                }
+
+                match self.parse_response(resp).await {
+                    Ok(val) => {
+                        self.active_base_idx.store(idx, Ordering::Relaxed);
+                        (idx, Ok(val))
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "moviebox host {idx} parse failed: {error} [{}]",
+                            crate::logging::sanitize_url(&url)
+                        );
+                        self.advance_past(idx);
+                        (idx, Err(error))
+                    }
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "moviebox host {idx} request failed: {error} [{}]",
+                    crate::logging::sanitize_url(&url)
+                );
+                self.advance_past(idx);
+                (idx, Err(ScraperError::Reqwest(error)))
+            }
+        }
+    }
+
+    /// Move the preferred host pointer past a failed host.
+    fn advance_past(&self, idx: usize) {
+        let len = crate::upstream_config::moviebox().mobile_hosts.len();
+        if len > 0 {
+            let _ = self.active_base_idx.compare_exchange(
+                idx,
+                (idx + 1) % len,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
+    }
+
+    /// Race the configured hosts with staggered starts.
+    ///
+    /// One host being slow or returning a bad body used to stall every request
+    /// for the full timeout before the next host was even tried. Now the next
+    /// host is launched after `HEDGE_DELAY` while the first is still pending,
+    /// and immediately when an earlier attempt fails fast. Whichever host
+    /// returns a valid response first wins and becomes the preferred host.
     async fn request_hosts(
         &self,
         method: &str,
@@ -250,83 +351,57 @@ impl MovieBoxClient {
         body: Option<&str>,
         auth_token: Option<&str>,
     ) -> Result<Value, ScraperError> {
-        let start_idx = self.active_base_idx.load(Ordering::Relaxed);
-        let mut backoff_ms: u64 = 50;
+        const HEDGE_DELAY: std::time::Duration = std::time::Duration::from_millis(1200);
 
-        for i in 0..HOST_POOL.len() {
-            if i > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
-                backoff_ms = 50;
-            }
-            let idx = (start_idx + i) % HOST_POOL.len();
-            let base = HOST_POOL[idx];
-            let url = format!("{}{}", base, path_and_query);
+        let hosts = crate::upstream_config::moviebox().mobile_hosts;
+        if hosts.is_empty() {
+            return Err(ScraperError::HostsExhausted);
+        }
+        let start_idx = self.active_base_idx.load(Ordering::Relaxed) % hosts.len();
+        let mut pending = futures::stream::FuturesUnordered::new();
+        let mut next_host = 0usize;
+        let mut launch_at = tokio::time::Instant::now();
 
-            let headers = build_signed_headers(
-                method,
-                &url,
-                body,
-                auth_token,
-                &self.user_agent,
-                &self.client_info,
-                &self.spoofed_ip,
-            );
-
-            let mut builder = match method {
-                "POST" => self.client.post(&url),
-                _ => self.client.get(&url),
-            };
-
-            builder = builder.headers(headers);
-            if let Some(b) = body {
-                builder = builder.body(b.to_string());
+        loop {
+            let now = tokio::time::Instant::now();
+            if next_host < hosts.len() && (pending.is_empty() || now >= launch_at) {
+                let idx = (start_idx + next_host) % hosts.len();
+                pending.push(self.attempt_host(
+                    idx,
+                    &hosts[idx],
+                    method,
+                    path_and_query,
+                    body,
+                    auth_token,
+                ));
+                next_host += 1;
+                launch_at = tokio::time::Instant::now() + HEDGE_DELAY;
+                continue;
             }
 
-            match builder.send().await {
-                Ok(resp) => {
-                    self.absorb_x_user(resp.headers()).await;
-                    let status = resp.status().as_u16();
+            if pending.is_empty() {
+                break;
+            }
 
-                    if RETRY_STATUS_CODES.contains(&status) {
-                        log::warn!(
-                            "moviebox host {idx} returned retryable status {status}: {}",
-                            crate::logging::sanitize_url(&url)
-                        );
-                        self.active_base_idx
-                            .store((idx + 1) % HOST_POOL.len(), Ordering::Relaxed);
-                        if status == 429 {
-                            backoff_ms = resp
-                                .headers()
-                                .get(reqwest::header::RETRY_AFTER)
-                                .and_then(|v| v.to_str().ok())
-                                .and_then(|v| v.parse::<u64>().ok())
-                                .map(|secs| secs.saturating_mul(1000).min(3000))
-                                .unwrap_or(400);
-                        }
-                        continue;
-                    }
-
-                    self.active_base_idx.store(idx, Ordering::Relaxed);
-
-                    match self.parse_response(resp).await {
-                        Ok(val) => return Ok(val),
-                        Err(error) => {
-                            log::warn!(
-                                "moviebox host {idx} parse failed: {error} [{}]",
-                                crate::logging::sanitize_url(&url)
-                            );
-                            continue;
-                        }
-                    }
+            if next_host >= hosts.len() {
+                match futures::StreamExt::next(&mut pending).await {
+                    Some((_, Ok(val))) => return Ok(val),
+                    Some((_, Err(_))) => continue,
+                    None => break,
                 }
-                Err(error) => {
-                    log::warn!(
-                        "moviebox host {idx} request failed: {error} [{}]",
-                        crate::logging::sanitize_url(&url)
-                    );
-                    self.active_base_idx
-                        .store((idx + 1) % HOST_POOL.len(), Ordering::Relaxed);
-                    continue;
+            } else {
+                tokio::select! {
+                    maybe = futures::StreamExt::next(&mut pending) => {
+                        match maybe {
+                            Some((_, Ok(val))) => return Ok(val),
+                            Some((_, Err(_))) => {
+                                // Fast failure: launch the next host without waiting for the hedge timer.
+                                launch_at = tokio::time::Instant::now();
+                            }
+                            None => break,
+                        }
+                    }
+                    _ = tokio::time::sleep_until(launch_at) => {}
                 }
             }
         }

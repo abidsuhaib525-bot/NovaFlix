@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "updated_at": "2026-12-20T00:00:00.000Z",
+  "source": "https://github.com/mesamirh/MovieBox-TUI",
+  "notes": "Runtime upstream config. Loaded from config/upstream.json at startup; refreshed hourly from UPSTREAM_CONFIG_URL when set. scripts/sync-upstream-config.mjs keeps it in sync with MovieBox-TUI.",
+  "moviebox": {
+    "mobile_hosts": [
+      "https://api6.aoneroom.com",
+      "https://api5.aoneroom.com",
+      "https://api4.aoneroom.com",
+      "https://api4sg.aoneroom.com",
+      "https://api3.aoneroom.com",
+      "https://api6sg.aoneroom.com",
+      "https://api.inmoviebox.com"
+    ],
+    "mobile_secret_hex": "efa891974eecd3148df63aa611602defd101259ba521022c57ae0566bd8e",
+    "client_build_cert_sha256": "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410",
+    "client_build_salt": "oneroom",
+    "package_name": "com.community.oneroom",
+    "version_name": "4.0.01.0813.03",
+    "version_codes": [
+      50020117,
+      50020118,
+      50020119,
+      50020120,
+      50020121
+    ],
+    "cronet_version": "135.0.7012.3",
+    "h5_api_base": "https://h5-api.aoneroom.com/wefeed-h5api-bff",
+    "h5_player_fallback_domain": "https://mzfi.me",
+    "h5_referer": "https://moviebox.ph/",
+    "h5_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"
+  }
+}

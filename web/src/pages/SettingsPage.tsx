@@ -34,13 +34,7 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (current.data) {
-      const localProvider = localStorage.getItem('novaflix_active_provider') as ProviderKind | null;
-      const validProvider =
-        localProvider && ['moviebox', 'fourkhdhub', 'dramachi'].includes(localProvider)
-          ? localProvider
-          : (current.data.active_provider === 'dramachi' ? 'moviebox' : (current.data.active_provider || 'moviebox'));
-      setDraft({ ...current.data, active_provider: validProvider });
-      localStorage.setItem('novaflix_active_provider', validProvider);
+      setDraft(current.data);
     }
   }, [current.data]);
 
@@ -54,9 +48,6 @@ export function SettingsPage() {
 
   const onSave = () => {
     if (!draft) return;
-    if (draft.active_provider) {
-      localStorage.setItem('novaflix_active_provider', draft.active_provider);
-    }
     save.mutate(draft, {
       onSuccess: (saved) => {
         setDraft(saved);
@@ -87,7 +78,7 @@ export function SettingsPage() {
       />
 
       <div className="grid gap-10 lg:grid-cols-2">
-        <section>
+        <section className="min-w-0">
           <SectionHeading
             id="heading-content"
             title="Content"
@@ -180,7 +171,7 @@ function ProviderSection({
   };
 
   return (
-    <section>
+    <section className="min-w-0">
       <SectionHeading
         id="heading-providers"
         title="Providers"
@@ -236,7 +227,6 @@ function ProviderSection({
                     disabled={!provider.available || !provider.capabilities.supports_search}
                     onChange={() => {
                       onPatch('active_provider', provider.kind);
-                      localStorage.setItem('novaflix_active_provider', provider.kind);
                     }}
                     className="accent-[var(--accent)]"
                   />
@@ -287,7 +277,7 @@ function StorageSection({
   };
 
   return (
-    <section>
+    <section className="min-w-0">
       <SectionHeading id="heading-storage" title="Storage" />
 
       <label className="block">

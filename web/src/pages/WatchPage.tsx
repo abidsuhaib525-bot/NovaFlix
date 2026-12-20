@@ -742,8 +742,6 @@ function ShakaStage({
             bufferBehind: 30,
             segmentPrefetchLimit: 1,
             stallEnabled: false, // Prevents false stall triggers and infinite abort-loops when seeking
-            jumpLargeGaps: true,
-            smallGapLimit: 1.5,
             gapJumpTimerTime: 0.5,
             inaccurateManifestTolerance: 2,
             retryParameters: {

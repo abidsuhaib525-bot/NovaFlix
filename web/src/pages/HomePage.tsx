@@ -31,6 +31,7 @@ import {
   useHistory,
 } from '@/hooks/useCatalog';
 import { cleanTitle, describeTitle } from '@/lib/format';
+import { selectHomeTabs } from '@/lib/homeTabs';
 import { paths, storedTitlePath, storedWatchPath } from '@/lib/routes';
 import type { BrowseRail, CatalogItem, FavoriteItem, WatchHistoryItem } from '@/types';
 
@@ -66,14 +67,19 @@ const FEATURED = 20;
 const RAIL_COUNT = 4;
 
 export function HomePage() {
-  // Tab 1 is "For You": the broad mixed feed that powers the Hero and first impression.
-  const deck = useHomepage('1');
+  // Tab ids come from the server so upstream tab changes only need a backend update.
+  const tabsQuery = useHomepageTabs();
+  const homeTabs = useMemo(() => selectHomeTabs(tabsQuery.data), [tabsQuery.data]);
+  // The "For You" feed powers the Hero and first impression.
+  const deck = useHomepage(homeTabs.featured.id);
   // Secondary decks load after primary deck resolves to eliminate mobile network congestion.
   const primaryLoaded = Boolean(deck.data);
-  const hollywoodDeck = useHomepage('19', 1, primaryLoaded); // Hollywood
-  const bollywoodDeck = useHomepage('2', 1, primaryLoaded); // Bollywood
-  const animeDeck = useHomepage('8', 1, primaryLoaded); // Anime
-  const seriesDeck = useHomepage('5', 1, primaryLoaded); // TV Series
+  const tabsSettled = tabsQuery.isSuccess || tabsQuery.isError;
+  const secondaryEnabled = primaryLoaded && tabsSettled;
+  const hollywoodDeck = useHomepage(homeTabs.hollywood.id, 1, secondaryEnabled);
+  const bollywoodDeck = useHomepage(homeTabs.bollywood.id, 1, secondaryEnabled);
+  const animeDeck = useHomepage(homeTabs.anime.id, 1, secondaryEnabled);
+  const seriesDeck = useHomepage(homeTabs.tv.id, 1, secondaryEnabled);
   const rails = useBrowseRails();
   const history = useHistory();
   const favorites = useFavorites();
@@ -120,16 +126,16 @@ export function HomePage() {
 
         {/* 2. Hollywood Blockbusters */}
         <CategoryRail
-          title="🎬 Hollywood Blockbusters"
-          tabId="19"
+          title={homeTabs.hollywood.label}
+          tabId={homeTabs.hollywood.id}
           items={hollywoodDeck.data?.items.slice(0, FEATURED) ?? []}
           pending={hollywoodDeck.isPending}
         />
 
         {/* 3. Bollywood & Hindi Cinema */}
         <CategoryRail
-          title="🍿 Bollywood & Hindi Cinema"
-          tabId="2"
+          title={homeTabs.bollywood.label}
+          tabId={homeTabs.bollywood.id}
           items={bollywoodDeck.data?.items.slice(0, FEATURED) ?? []}
           pending={bollywoodDeck.isPending}
         />
@@ -146,16 +152,16 @@ export function HomePage() {
 
         {/* 6. Anime & Animation */}
         <CategoryRail
-          title="🎌 Anime & Animation"
-          tabId="8"
+          title={homeTabs.anime.label}
+          tabId={homeTabs.anime.id}
           items={animeDeck.data?.items.slice(0, FEATURED) ?? []}
           pending={animeDeck.isPending}
         />
 
         {/* 7. Trending TV Series */}
         <CategoryRail
-          title="📺 Trending TV Series"
-          tabId="5"
+          title={homeTabs.tv.label}
+          tabId={homeTabs.tv.id}
           items={seriesDeck.data?.items.slice(0, FEATURED) ?? []}
           pending={seriesDeck.isPending}
         />
@@ -275,7 +281,7 @@ function FavoritesRail({ items }: { items: FavoriteItem[] }) {
       <SectionHeading
         id="heading-favourites"
         title="Your favourites"
-        action={<SeeAllLink to={paths.library()}>See all</SeeAllLink>}
+        action={<SeeAllLink to={paths.favorites()}>See all</SeeAllLink>}
       />
       <Rail labelledBy="heading-favourites">
         {items.map((favorite) => (

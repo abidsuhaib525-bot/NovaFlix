@@ -44,35 +44,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|err| format!("could not open the data directory: {err}"))?;
 
     let state = AppState::new(store);
+
+    // Load runtime upstream configuration (config/upstream.json) before any
+    // provider request is made, and start the periodic remote refresh when
+    // UPSTREAM_CONFIG_URL is configured.
+    moviebox_web::upstream_config::init(state.http.clone());
+
     state.spawn_background_tasks();
 
-    // Autonomous cloud keep-alive watchdog:
-    // When running on a cloud container host (PORT is set or KEEPALIVE_URL is configured),
-    // periodically ping the public health endpoint every 90 seconds to reset host idle timers.
-    if let Ok(url) = std::env::var("KEEPALIVE_URL").or_else(|_| {
-        if std::env::var("PORT").is_ok() {
-            Ok("https://123.fluxcode.blitz.cloud/api/health".to_string())
-        } else {
-            Err(std::env::VarError::NotPresent)
-        }
-    }) {
-        let http = state.http.clone();
-        tokio::spawn(async move {
-            log::info!("cloud keep-alive watchdog active for {url} (interval: 90s)");
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(90));
-            interval.tick().await;
-            loop {
+    // Optional keep-alive watchdog: only runs when KEEPALIVE_URL is explicitly
+    // set to this deployment's public health endpoint. Nothing is hardcoded.
+    if let Ok(url) = std::env::var("KEEPALIVE_URL") {
+        let url = url.trim().to_string();
+        if !url.is_empty() {
+            let http = state.http.clone();
+            tokio::spawn(async move {
+                log::info!("keep-alive watchdog active for {url} (interval: 90s)");
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(90));
                 interval.tick().await;
-                match http.get(&url).send().await {
-                    Ok(resp) => {
-                        log::debug!("keep-alive ping to {url}: status {}", resp.status());
-                    }
-                    Err(err) => {
-                        log::debug!("keep-alive ping to {url} error: {err}");
+                loop {
+                    interval.tick().await;
+                    match http.get(&url).send().await {
+                        Ok(resp) => {
+                            log::debug!("keep-alive ping to {url}: status {}", resp.status());
+                        }
+                        Err(err) => {
+                            log::debug!("keep-alive ping to {url} error: {err}");
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
     }
 
     let app = moviebox_web::api::app_router(state, &args.web_root);

@@ -61,7 +61,7 @@ export const paths = {
     return `/watch/${provider}/${encodeURIComponent(id)}${suffix ? `?${suffix}` : ''}`;
   },
 
-  library: () => '/favorites',
+  library: () => '/library',
   favorites: () => '/favorites',
   history: () => '/history',
   downloads: () => '/downloads',
