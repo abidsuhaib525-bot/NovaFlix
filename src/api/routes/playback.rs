@@ -91,14 +91,10 @@ async fn create_session(
 
     let session = state.sessions.insert(session);
 
-    // Warm the manifest and the first couple of segments while the browser
-    // boots Shaka. Without this, first paint is delayed by two sequential
-    // round-trips to the CDN.
-    tokio::spawn(crate::proxy::fetch::warmup(
-        std::sync::Arc::clone(&session),
-        state.http.clone(),
-        source.url.clone(),
-    ));
+    // Startup warmup (manifest + several trailing segments in parallel) is
+    // intentionally disabled: it spiked memory on the 512 MB free host for a
+    // latency saving Shaka's own first request gets anyway. The first browser
+    // manifest fetch still populates the per-session manifest cache.
 
     log::info!(
         "playback session {id} opened for {} ({})",

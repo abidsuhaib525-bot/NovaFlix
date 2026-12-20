@@ -20,12 +20,16 @@ use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-use crate::download::{download, DownloadOutcome};
+use crate::download::{download_with_headers, DownloadOutcome};
 
 /// Tasks retained after completion, so the UI can show what finished.
 const MAX_RETAINED_TASKS: usize = 200;
 /// Broadcast channel capacity. Slow SSE clients just miss intermediate frames.
 const PROGRESS_CHANNEL_CAPACITY: usize = 256;
+/// Transfers allowed to run at once. Extra tasks wait in `Queued` and start as
+/// soon as a slot frees. Each transfer can fan out into several range workers,
+/// so leaving this small is what keeps a 512 MB host stable.
+const MAX_CONCURRENT_DOWNLOADS: usize = 2;
 
 /// The API-visible state of one download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +120,11 @@ pub struct DownloadManager {
     events: broadcast::Sender<ProgressEvent>,
     /// Insertion order, so we can evict old finished tasks.
     order: parking_lot_like::Mutex<Vec<String>>,
+    /// One shared client for every download, so range workers and queued tasks
+    /// reuse the connection pool instead of each task building a new client.
+    client: reqwest::Client,
+    /// Bounds how many tasks transfer at once.
+    concurrency: Arc<tokio::sync::Semaphore>,
 }
 
 /// Tiny shim so the manager does not depend on `parking_lot` directly.
@@ -126,10 +135,18 @@ mod parking_lot_like {
 impl DownloadManager {
     pub fn new() -> Self {
         let (events, _) = broadcast::channel(PROGRESS_CHANNEL_CAPACITY);
+        let client = crate::net::http_client_builder_base()
+            .build()
+            .unwrap_or_else(|err| {
+                log::warn!("failed to build shared download client: {err}");
+                crate::net::http_client_builder_base().build().unwrap_or_default()
+            });
         Self {
             tasks: DashMap::new(),
             events,
             order: parking_lot_like::Mutex::new(Vec::new()),
+            client,
+            concurrency: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
         }
     }
 
@@ -169,7 +186,6 @@ impl DownloadManager {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "download".to_string());
 
-        let authed = authed_client(&headers);
         let cancel = Arc::new(AtomicBool::new(false));
         let progress_cancel = Arc::clone(&cancel);
 
@@ -178,7 +194,7 @@ impl DownloadManager {
             filename,
             title,
             destination: destination.clone(),
-            state: TaskState::Running,
+            state: TaskState::Queued,
             downloaded: 0,
             total: initial_total,
             percent: None,
@@ -200,7 +216,7 @@ impl DownloadManager {
         let run_headers = headers.clone();
         let handle = tokio::spawn(async move {
             manager
-                .run(run_id, authed, url, run_headers, destination, progress_cancel)
+                .run_queued(run_id, url, run_headers, destination, progress_cancel)
                 .await;
         });
 
@@ -211,6 +227,39 @@ impl DownloadManager {
         self.evict_finished();
         self.emit(&id);
         id
+    }
+
+    /// Wait for a transfer slot, then run the task.
+    ///
+    /// A task paused or cancelled while still queued simply acquires the slot,
+    /// finds its cancel flag already set, and exits through the normal paused/
+    /// cancelled path in [`Self::run`].
+    async fn run_queued(
+        self: Arc<Self>,
+        id: String,
+        url: String,
+        headers: Vec<(String, String)>,
+        destination: PathBuf,
+        cancel: Arc<AtomicBool>,
+    ) {
+        let Ok(_permit) = Arc::clone(&self.concurrency).acquire_owned().await else {
+            return;
+        };
+        {
+            let Some(mut entry) = self.tasks.get_mut(&id) else {
+                return;
+            };
+            if !Arc::ptr_eq(&entry.cancel, &cancel) {
+                return;
+            }
+            if entry.state == TaskState::Queued {
+                entry.state = TaskState::Running;
+                drop(entry);
+                self.emit(&id);
+            }
+        }
+        let client = self.client.clone();
+        self.run(id, client, url, headers, destination, cancel).await;
     }
 
     /// The transfer loop for one task.
@@ -272,15 +321,22 @@ impl DownloadManager {
             })
             .await
         } else {
-            download(&client, &url, &destination, cancel.clone(), |progress| {
-                reporter(
-                    progress.downloaded,
-                    progress.total,
-                    progress.percent,
-                    progress.bytes_per_second,
-                    &mut last_emit,
-                );
-            })
+            download_with_headers(
+                &client,
+                &url,
+                &headers,
+                &destination,
+                cancel.clone(),
+                |progress| {
+                    reporter(
+                        progress.downloaded,
+                        progress.total,
+                        progress.percent,
+                        progress.bytes_per_second,
+                        &mut last_emit,
+                    );
+                },
+            )
             .await
         };
 
@@ -385,7 +441,6 @@ impl DownloadManager {
             return false;
         }
 
-        let authed = authed_client(&target.headers);
         let cancel = Arc::new(AtomicBool::new(false));
 
         if let Some(mut entry) = self.tasks.get_mut(id) {
@@ -393,7 +448,7 @@ impl DownloadManager {
                 old_handle.abort();
             }
             entry.cancel = Arc::clone(&cancel);
-            entry.state = TaskState::Running;
+            entry.state = TaskState::Queued;
             entry.error = None;
         }
 
@@ -404,7 +459,7 @@ impl DownloadManager {
         let headers = target.headers;
         let handle = tokio::spawn(async move {
             manager
-                .run(run_id, authed, url, headers, destination, cancel)
+                .run_queued(run_id, url, headers, destination, cancel)
                 .await;
         });
 
@@ -592,41 +647,6 @@ impl Task {
     }
 }
 
-/// Build a client that carries the provider's auth headers.
-///
-/// `reqwest` has no way to add a default header to an already-constructed
-/// client, so this starts from the shared builder. Malformed header names or
-/// values are skipped rather than failing the whole download — one bad header
-/// from a provider should not make a title undownloadable.
-///
-/// Falling back to a bare client is deliberate: if `build()` fails there is
-/// nothing sensible to return, and a client without the auth headers will fail
-/// with a clear 403 rather than the app refusing to start.
-fn authed_client(headers: &[(String, String)]) -> reqwest::Client {
-    let mut map = reqwest::header::HeaderMap::new();
-    for (name, value) in headers {
-        let Ok(name) = reqwest::header::HeaderName::from_bytes(name.as_bytes()) else {
-            log::debug!("skipping malformed download header name `{name}`");
-            continue;
-        };
-        let Ok(value) = reqwest::header::HeaderValue::from_str(value) else {
-            log::debug!("skipping malformed download header value for `{name}`");
-            continue;
-        };
-        map.insert(name, value);
-    }
-
-    crate::net::http_client_builder_base()
-        .default_headers(map)
-        .build()
-        .unwrap_or_else(|err| {
-            log::warn!("failed to build authenticated download client: {err}");
-            crate::net::http_client_builder_base()
-                .build()
-                .unwrap_or_default()
-        })
-}
-
 /// Mirror of `download::sidecar_path`, so cleanup can remove `.part` files.
 fn sidecar(destination: &Path, suffix: &str) -> PathBuf {
     let mut name = destination
@@ -803,5 +823,12 @@ mod tests {
     fn outcome_is_re_exported_for_handlers() {
         // Just prove the alias resolves.
         let _: Option<Outcome> = None;
+    }
+
+    #[test]
+    fn download_concurrency_is_bounded_for_a_512mb_host() {
+        assert!(MAX_CONCURRENT_DOWNLOADS <= 2);
+        let mgr = DownloadManager::new();
+        assert_eq!(mgr.concurrency.available_permits(), MAX_CONCURRENT_DOWNLOADS);
     }
 }

@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, StatusCode};
 
@@ -18,10 +19,16 @@ use crate::proxy::session::PlaybackSession;
 /// How long to wait for a peer to finish the same segment before giving up and
 /// fetching it ourselves.
 const IN_FLIGHT_WAIT: Duration = Duration::from_secs(15);
-/// Max bytes we will buffer for a manifest.
-pub const MAX_MANIFEST_BYTES: usize = 10 * 1024 * 1024;
-/// How many upcoming segments to warm.
-const PREFETCH_LOOKAHEAD: u32 = 4;
+/// Max bytes we will buffer for a manifest. DASH manifests are typically tens
+/// of KB; this cap bounds the one cached manifest a session may hold.
+pub const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
+/// How many upcoming segments to warm. Zero: prefetching multiplied memory
+/// peaks by keeping several in-flight multi-range fetches alive on a 512 MB
+/// host, and Shaka's own buffering already asks for what it needs.
+const PREFETCH_LOOKAHEAD: u32 = 0;
+/// Parallel upstream range requests per large segment. Kept modest so one slow
+/// segment cannot fan out into dozens of buffered chunks at once.
+const RANGE_CONCURRENCY: usize = 6;
 
 /// Build the shared upstream client.
 ///
@@ -63,7 +70,7 @@ pub async fn fetch_segment(
     session: &PlaybackSession,
     client: &Client,
     url: &str,
-) -> Result<(StatusCode, String, Arc<[u8]>), reqwest::Error> {
+) -> Result<(StatusCode, String, Bytes), reqwest::Error> {
     let cache = Arc::clone(&session.segment_cache);
 
     if let Some((ct, data)) = cache.get(url) {
@@ -75,7 +82,7 @@ pub async fn fetch_segment(
             let _guard = InFlightGuard::new(Arc::clone(&cache), url.to_string(), Arc::clone(&notify));
             return fetch_chunked(client, session, url).await.map(|(status, ct, data)| {
                 if status.is_success() && !data.is_empty() && data.len() <= MAX_SEGMENT_BYTES {
-                    cache.insert(url.to_string(), ct.clone(), Arc::clone(&data));
+                    cache.insert(url.to_string(), ct.clone(), data.clone());
                 }
                 (status, ct, data)
             });
@@ -98,7 +105,7 @@ async fn fetch_chunked(
     client: &Client,
     session: &PlaybackSession,
     url: &str,
-) -> Result<(StatusCode, String, Arc<[u8]>), reqwest::Error> {
+) -> Result<(StatusCode, String, Bytes), reqwest::Error> {
     let first_end = DASH_RANGE_CHUNK_BYTES - 1;
     let req = apply_headers(
         client.get(url).header("Range", format!("bytes=0-{first_end}")),
@@ -127,13 +134,13 @@ async fn fetch_chunked(
 
     if !status.is_success() {
         let body = res.bytes().await.unwrap_or_default();
-        return Ok((status, content_type, Arc::from(body.as_ref())));
+        return Ok((status, content_type, body));
     }
 
     // Server ignored our Range and sent the whole thing. Nothing to reassemble.
     if status != StatusCode::PARTIAL_CONTENT {
         let body = res.bytes().await?;
-        return Ok((StatusCode::OK, content_type, Arc::from(body.as_ref())));
+        return Ok((StatusCode::OK, content_type, body));
     }
 
     let total_opt = res
@@ -145,14 +152,10 @@ async fn fetch_chunked(
     let first_chunk = res.bytes().await?;
 
     let Some(total) = total_opt.filter(|&t| t > first_chunk.len() && t <= MAX_SEGMENT_BYTES) else {
-        return Ok((
-            StatusCode::OK,
-            content_type,
-            Arc::from(first_chunk.as_ref()),
-        ));
+        return Ok((StatusCode::OK, content_type, first_chunk));
     };
 
-    // Build the remaining ranges, then pull them 16 at a time.
+    // Build the remaining ranges, then pull them a few at a time.
     let mut ranges = Vec::new();
     let mut pos = first_chunk.len();
     while pos < total {
@@ -164,7 +167,7 @@ async fn fetch_chunked(
     let mut assembled = Vec::with_capacity(total);
     assembled.extend_from_slice(&first_chunk);
 
-    for batch in ranges.chunks(16) {
+    for batch in ranges.chunks(RANGE_CONCURRENCY) {
         let mut futures = Vec::with_capacity(batch.len());
         for &(start, end) in batch {
             futures.push(async move {
@@ -185,7 +188,7 @@ async fn fetch_chunked(
         }
     }
 
-    Ok((StatusCode::OK, content_type, Arc::from(assembled)))
+    Ok((StatusCode::OK, content_type, Bytes::from(assembled)))
 }
 
 /// Warm the next few segments in the background.
@@ -243,7 +246,10 @@ pub async fn warmup(session: Arc<PlaybackSession>, client: Client, manifest_url:
             session.max_height,
         );
         if let Ok(mut lock) = session.manifest_cache.lock() {
-            *lock = Some((manifest_url.clone(), Arc::from(rewritten.as_bytes())));
+            *lock = Some((
+                manifest_url.clone(),
+                Bytes::from(rewritten.clone().into_bytes()),
+            ));
         }
 
         // Guess the track layout: MovieBox uses stream 3 for audio.
@@ -430,16 +436,18 @@ pub fn content_range_total(headers: &HeaderMap) -> Option<usize> {
 /// Convert a request `Range` header into a 206 response over a buffered body.
 ///
 /// Segments are already fully in memory, so honouring a byte range is just a
-/// slice. Browsers rely on this: without proper 206s, seeking breaks.
-pub fn apply_range_to_buffer<'a>(
+/// ref-counted slice of the same `Bytes` buffer: no second allocation, and the
+/// response body hands it to hyper without copying. Browsers rely on this:
+/// without proper 206s, seeking breaks.
+pub fn apply_range_to_buffer(
     range_header: Option<&str>,
-    body: &'a [u8],
-) -> Option<(StatusCode, String, &'a [u8])> {
+    body: &Bytes,
+) -> Option<(StatusCode, String, Bytes)> {
     let (start, end) = crate::util::url::parse_byte_range_request(range_header?, body.len())?;
     Some((
         StatusCode::PARTIAL_CONTENT,
         format!("bytes {start}-{end}/{}", body.len()),
-        &body[start..=end],
+        body.slice(start..=end),
     ))
 }
 
@@ -628,7 +636,7 @@ mod tests {
 
     #[test]
     fn range_over_buffered_body_yields_206() {
-        let body: Vec<u8> = (0..1000u32).map(|i| i as u8).collect();
+        let body = Bytes::from((0..1000u32).map(|i| i as u8).collect::<Vec<u8>>());
         let (status, range, slice) =
             apply_range_to_buffer(Some("bytes=100-199"), &body).expect("valid range");
         assert_eq!(status, StatusCode::PARTIAL_CONTENT);
@@ -639,7 +647,7 @@ mod tests {
 
     #[test]
     fn range_absent_or_invalid_falls_back_to_full_body() {
-        let body: Vec<u8> = (0..100u32).map(|i| i as u8).collect();
+        let body = Bytes::from((0..100u32).map(|i| i as u8).collect::<Vec<u8>>());
         assert!(apply_range_to_buffer(None, &body).is_none());
         assert!(apply_range_to_buffer(Some("bytes=9999-"), &body).is_none());
     }

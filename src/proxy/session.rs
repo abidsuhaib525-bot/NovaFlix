@@ -14,17 +14,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use dashmap::DashMap;
 
 use crate::providers::models::{PlaybackSource, ProviderError};
 use crate::proxy::cache::SegmentCache;
 
 /// Sessions idle for longer than this are reaped.
-const SESSION_IDLE_TTL: Duration = Duration::from_secs(30 * 60);
-/// Hard cap on concurrent sessions, so a runaway client cannot exhaust memory.
-const MAX_SESSIONS: usize = 64;
-/// Above this the oldest session is evicted to make room.
-const SOFT_SESSION_LIMIT: usize = 48;
+///
+/// Kept short on purpose: the free host gives the whole process 512 MB, and an
+/// abandoned session still pins its manifest and up to
+/// [`crate::proxy::cache::MAX_CACHED_SEGMENTS`] segment buffers until reaped.
+const SESSION_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
+/// Cap on concurrent sessions, so a runaway client cannot exhaust memory.
+/// At this limit the oldest (least-recently-active) session is evicted.
+pub const SOFT_SESSION_LIMIT: usize = 8;
 
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -74,7 +78,8 @@ pub struct PlaybackSession {
     pub source_label: String,
     pub segment_cache: Arc<SegmentCache>,
     /// Rewritten manifest bytes, keyed by the URL they were rewritten for.
-    pub manifest_cache: Arc<std::sync::Mutex<Option<(String, Arc<[u8]>)>>>,
+    /// One bounded entry per session; dropped with the session.
+    pub manifest_cache: Arc<std::sync::Mutex<Option<(String, Bytes)>>>,
     pub created_at: Instant,
     pub last_activity: Arc<std::sync::Mutex<Instant>>,
 }
@@ -199,7 +204,6 @@ impl SessionRegistry {
             self.sessions.remove(&victim);
             log::debug!("playback session {victim} evicted (session limit)");
         }
-        let _ = MAX_SESSIONS;
 
         let id = session.id.clone();
         let arc = Arc::new(session);
@@ -383,6 +387,19 @@ mod tests {
             "registry must stay bounded, got {}",
             reg.len()
         );
+    }
+
+    #[test]
+    fn idle_sessions_past_ttl_are_reaped() {
+        let reg = SessionRegistry::new();
+        let session = PlaybackSession::from_source(&source("https://a.example.com/x.mpd", None)).unwrap();
+        let id = session.id.clone();
+        // Simulate a session untouched for longer than the TTL.
+        *session.last_activity.lock().unwrap() = Instant::now() - SESSION_IDLE_TTL - Duration::from_secs(1);
+        reg.insert(session);
+        assert_eq!(reg.len(), 1);
+        reg.reap_expired();
+        assert!(reg.get(&id).is_none(), "idle session must release its caches");
     }
 
     #[test]

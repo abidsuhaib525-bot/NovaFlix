@@ -5,21 +5,70 @@
 //! de-duplicated across concurrent viewers, and served from memory afterwards.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use axum::body::Bytes;
 use tokio::sync::Notify;
 
 /// Cached segment: (url, content_type, bytes).
-type CachedSegment = (String, String, Arc<[u8]>);
+///
+/// Bytes is a ref-counted view over the fetched buffer: cloning it into and out
+/// of the cache is a pointer bump, and handing it to an HTTP response body needs
+/// no copy at all.
+type CachedSegment = (String, String, Bytes);
 
-/// Upper bound on cached segments. Each is capped at
-/// [`MAX_SEGMENT_BYTES`], so the worst case is ~384 MB — tuned to hold roughly
-/// 20 seconds of a multi-bitrate DASH stream.
-const MAX_CACHED_SEGMENTS: usize = 64;
+/// Upper bound on cached segments per playback session. Each is capped at
+/// [`MAX_SEGMENT_BYTES`]; the process-wide budget below is the real guard,
+/// this just keeps one busy session from monopolising it.
+pub const MAX_CACHED_SEGMENTS: usize = 10;
 /// Reject rather than cache anything larger than this.
 pub const MAX_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
+/// Total bytes all sessions' segment caches may hold at once. Blitz's free
+/// plan gives the whole process 512 MB, so segment caching gets a hard slice of
+/// that rather than a per-session promise that multiplies by session count.
+pub const GLOBAL_CACHE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 /// Size of each parallel range request when assembling a large segment.
 pub const DASH_RANGE_CHUNK_BYTES: usize = 95 * 1024;
+
+/// Bytes currently held by every live [`SegmentCache`] in the process.
+static GLOBAL_CACHED_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// Add `n` bytes to the global tally, refusing if it would cross the budget.
+fn try_reserve_global(n: usize) -> bool {
+    let mut current = GLOBAL_CACHED_BYTES.load(Ordering::Relaxed);
+    loop {
+        let Some(next) = current.checked_add(n) else {
+            return false;
+        };
+        if next > GLOBAL_CACHE_BUDGET_BYTES {
+            return false;
+        }
+        match GLOBAL_CACHED_BYTES.compare_exchange_weak(
+            current,
+            next,
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return true,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+/// Return `n` bytes to the global tally, saturating at zero.
+fn release_global(n: usize) {
+    let _ = GLOBAL_CACHED_BYTES.try_update(
+        Ordering::AcqRel,
+        Ordering::Relaxed,
+        |current| Some(current.saturating_sub(n)),
+    );
+}
+
+/// Snapshot of the process-wide segment cache usage, for health reporting.
+pub fn global_cached_bytes() -> usize {
+    GLOBAL_CACHED_BYTES.load(Ordering::Relaxed)
+}
 
 #[derive(Default)]
 pub struct SegmentCache {
@@ -40,12 +89,21 @@ impl std::fmt::Debug for SegmentCache {
     }
 }
 
+impl Drop for SegmentCache {
+    fn drop(&mut self) {
+        if let Ok(lock) = self.completed.lock() {
+            let bytes: usize = lock.iter().map(|(_, _, data)| data.len()).sum();
+            release_global(bytes);
+        }
+    }
+}
+
 impl SegmentCache {
-    pub fn get(&self, url: &str) -> Option<(String, Arc<[u8]>)> {
+    pub fn get(&self, url: &str) -> Option<(String, Bytes)> {
         let lock = self.completed.lock().ok()?;
         lock.iter()
             .find(|(u, _, _)| u == url)
-            .map(|(_, ct, b)| (ct.clone(), Arc::clone(b)))
+            .map(|(_, ct, b)| (ct.clone(), b.clone()))
     }
 
     /// True if the segment is cached or already being fetched.
@@ -61,16 +119,34 @@ impl SegmentCache {
         false
     }
 
-    pub fn insert(&self, url: String, content_type: String, data: Arc<[u8]>) {
+    pub fn insert(&self, url: String, content_type: String, data: Bytes) {
         let Ok(mut lock) = self.completed.lock() else { return };
         // Never store a duplicate; the first copy wins.
         if lock.iter().any(|(u, _, _)| u == &url) {
             return;
         }
+        // Reserve against the process-wide budget before touching the local
+        // deque, so a full process cache simply declines to cache this segment
+        // (it is still served) instead of evicting other sessions' data.
+        let incoming = data.len();
+        if incoming == 0 || !try_reserve_global(incoming) {
+            return;
+        }
         while lock.len() >= MAX_CACHED_SEGMENTS {
-            lock.pop_front();
+            if let Some((_, _, evicted)) = lock.pop_front() {
+                release_global(evicted.len());
+            }
         }
         lock.push_back((url, content_type, data));
+    }
+
+    /// Number of segments currently cached by this session.
+    pub fn len(&self) -> usize {
+        self.completed.lock().map(|c| c.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Claim the right to fetch `url`.
@@ -136,12 +212,21 @@ impl Drop for InFlightGuard {
 mod tests {
     use super::*;
 
-    fn bytes(n: usize) -> Arc<[u8]> {
-        Arc::from(vec![7u8; n])
+    /// Serialises the tests in this module that assert on the process-wide
+    /// tally, so their deltas are not disturbed by each other.
+    static GLOBAL_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn global_guard() -> std::sync::MutexGuard<'static, ()> {
+        GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn bytes(n: usize) -> Bytes {
+        Bytes::from(vec![7u8; n])
     }
 
     #[test]
     fn insert_and_get_round_trips() {
+        let _guard = global_guard();
         let cache = SegmentCache::default();
         cache.insert("u1".into(), "video/iso.segment".into(), bytes(10));
         let (ct, data) = cache.get("u1").expect("cached");
@@ -152,6 +237,7 @@ mod tests {
 
     #[test]
     fn insert_does_not_duplicate() {
+        let _guard = global_guard();
         let cache = SegmentCache::default();
         cache.insert("u1".into(), "a".into(), bytes(1));
         cache.insert("u1".into(), "b".into(), bytes(2));
@@ -161,6 +247,7 @@ mod tests {
 
     #[test]
     fn evicts_oldest_past_capacity() {
+        let _guard = global_guard();
         let cache = SegmentCache::default();
         for i in 0..(MAX_CACHED_SEGMENTS + 5) {
             cache.insert(format!("u{i}"), "ct".into(), bytes(1));
@@ -169,6 +256,78 @@ mod tests {
         // Oldest entries were dropped.
         assert!(cache.get("u0").is_none());
         assert!(cache.get(&format!("u{}", MAX_CACHED_SEGMENTS + 4)).is_some());
+    }
+
+    #[test]
+    fn per_session_limit_is_small_enough_for_a_512mb_box() {
+        // Regression guard: 64 slots x 16 MB x 48 sessions was ~1 GB/session
+        // theoretical worst case on a 512 MB host.
+        assert!(MAX_CACHED_SEGMENTS <= 12);
+        assert!(GLOBAL_CACHE_BUDGET_BYTES <= 128 * 1024 * 1024);
+    }
+
+    /// Other tests in this binary touch the process-wide tally concurrently,
+    /// so delta assertions leave room for a few small in-flight caches.
+    const CONCURRENT_NOISE_BYTES: usize = 2 * 1024 * 1024;
+
+    #[test]
+    fn global_budget_refuses_oversized_reservations() {
+        assert!(!try_reserve_global(GLOBAL_CACHE_BUDGET_BYTES + 1));
+        assert!(!try_reserve_global(usize::MAX));
+    }
+
+    #[test]
+    fn global_budget_is_shared_across_sessions() {
+        let _guard = global_guard();
+        let before = global_cached_bytes();
+        let a = SegmentCache::default();
+        let b = SegmentCache::default();
+        // 8 MB from each of two separate sessions must land in one tally.
+        let chunk = GLOBAL_CACHE_BUDGET_BYTES / 16;
+        a.insert("a".into(), "ct".into(), Bytes::from(vec![1u8; chunk]));
+        b.insert("b".into(), "ct".into(), Bytes::from(vec![2u8; chunk]));
+        assert!(a.len() == 1 && b.len() == 1);
+        assert!(
+            global_cached_bytes() >= before + 2 * chunk - CONCURRENT_NOISE_BYTES,
+            "both sessions must count against the shared budget"
+        );
+        drop(a);
+        drop(b);
+    }
+
+    #[test]
+    fn drop_returns_bytes_to_the_global_budget() {
+        let _guard = global_guard();
+        let before = global_cached_bytes();
+        let chunk = GLOBAL_CACHE_BUDGET_BYTES / 8;
+        {
+            let cache = SegmentCache::default();
+            cache.insert("u".into(), "ct".into(), Bytes::from(vec![3u8; chunk]));
+            assert!(global_cached_bytes() >= before + chunk - CONCURRENT_NOISE_BYTES);
+        }
+        assert!(
+            global_cached_bytes() <= before + CONCURRENT_NOISE_BYTES,
+            "dropping a session must release its whole cache to the shared budget"
+        );
+    }
+
+    #[test]
+    fn eviction_returns_bytes_to_the_global_budget() {
+        let _guard = global_guard();
+        let before = global_cached_bytes();
+        let chunk = 256 * 1024;
+        let cache = SegmentCache::default();
+        for i in 0..(MAX_CACHED_SEGMENTS + 3) {
+            cache.insert(format!("u{i}"), "ct".into(), Bytes::from(vec![4u8; chunk]));
+        }
+        assert_eq!(cache.len(), MAX_CACHED_SEGMENTS);
+        // Evicted entries give their bytes back: only a full cache's worth is
+        // held, not every insert.
+        let held = global_cached_bytes().saturating_sub(before);
+        assert!(
+            held <= MAX_CACHED_SEGMENTS * chunk + CONCURRENT_NOISE_BYTES,
+            "evicted segments leaked into the global tally (held {held})"
+        );
     }
 
     #[tokio::test]

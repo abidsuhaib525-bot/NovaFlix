@@ -502,6 +502,114 @@ fn get_namespaced_image_path(namespace: &str, id: &str) -> PathBuf {
 }
 
 const IMAGE_CACHE_EXPIRY_SECS: u64 = 30 * 24 * 60 * 60;
+/// Upper bounds on the on-disk poster cache. Expiry alone only deletes a file
+/// when something touches it again, so without these a long-lived server with
+/// a 1 GB data volume eventually fills it with posters nobody revisits.
+const IMAGE_CACHE_MAX_FILES: usize = 2000;
+const IMAGE_CACHE_MAX_BYTES: u64 = 192 * 1024 * 1024;
+/// Minimum gap between poster-directory scans triggered by writes, so a burst
+/// of poster fetches does not rescan the whole directory for every image.
+const IMAGE_CACHE_TRIM_INTERVAL_SECS: u64 = 5 * 60;
+static LAST_IMAGE_TRIM_UNIX: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn unix_secs_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Enforce expiry, file-count and byte budgets on one `images` directory,
+/// evicting the least-recently-written files first.
+fn trim_image_dir(images_dir: &Path, max_files: usize, max_bytes: u64, expiry_secs: u64) {
+    let Ok(entries) = fs::read_dir(images_dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let mut kept: Vec<(PathBuf, std::time::SystemTime, u64)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let modified = metadata.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let age = now.duration_since(modified).unwrap_or_default().as_secs();
+        if age > expiry_secs {
+            let _ = resilient_remove_file(&path);
+            continue;
+        }
+        kept.push((path, modified, metadata.len()));
+    }
+
+    let mut total_bytes: u64 = kept.iter().map(|(_, _, len)| *len).sum();
+    if kept.len() <= max_files && total_bytes <= max_bytes {
+        return;
+    }
+
+    kept.sort_by_key(|(_, modified, _)| *modified);
+    let mut index = 0usize;
+    while index < kept.len() && (kept.len() - index > max_files || total_bytes > max_bytes) {
+        let (path, _, len) = &kept[index];
+        let _ = resilient_remove_file(path);
+        total_bytes = total_bytes.saturating_sub(*len);
+        index += 1;
+    }
+}
+
+/// Scan every poster namespace under the cache directory now.
+pub fn trim_image_cache_now() {
+    let root = crate::config::cache_dir();
+    let Ok(entries) = fs::read_dir(&root) else {
+        return;
+    };
+    let mut image_dirs: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let images = path.join("images");
+            if images.is_dir() {
+                image_dirs.push(images);
+            }
+        }
+    }
+    if image_dirs.is_empty() {
+        return;
+    }
+    // Split the global budget across the namespaces that actually exist, so a
+    // handful of providers do not each get the full allowance.
+    let dir_count = image_dirs.len();
+    let per_dir_files = (IMAGE_CACHE_MAX_FILES / dir_count).max(1);
+    let per_dir_bytes = (IMAGE_CACHE_MAX_BYTES / dir_count as u64).max(1);
+    for dir in image_dirs {
+        trim_image_dir(&dir, per_dir_files, per_dir_bytes, IMAGE_CACHE_EXPIRY_SECS);
+    }
+}
+
+/// Trim the poster cache at most once per interval. Cheap to call on every
+/// poster write: a single atomic load on the common path.
+pub fn trim_image_cache_if_due() {
+    let now = unix_secs_now();
+    let last = LAST_IMAGE_TRIM_UNIX.load(std::sync::atomic::Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < IMAGE_CACHE_TRIM_INTERVAL_SECS {
+        return;
+    }
+    if LAST_IMAGE_TRIM_UNIX
+        .compare_exchange(
+            last,
+            now,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Relaxed,
+        )
+        .is_err()
+    {
+        return;
+    }
+    trim_image_cache_now();
+}
 
 fn check_image_file(path: &PathBuf) -> Option<Vec<u8>> {
     if path.exists() {
@@ -531,6 +639,9 @@ pub fn set_namespaced_image_cache(namespace: &str, id: &str, bytes: &[u8]) {
             crate::logging::sanitize_path(&path)
         );
     }
+    // Keep the poster directory inside its count/byte budget. The scan is rate
+    // limited, so this is one atomic check on almost every write.
+    trim_image_cache_if_due();
 }
 
 pub fn get_captions_path(subject_id: &str, resource_id: &str) -> PathBuf {
@@ -701,31 +812,39 @@ pub fn clear_all_cache() -> Result<(), String> {
 pub fn clean_old_cache_background() {
     tokio::task::spawn_blocking(|| {
         let path = crate::config::cache_dir();
-        if !path.exists() {
-            return;
-        }
-
-        let max_age = 7 * 24 * 60 * 60;
-
-        let mut dirs_to_check = vec![path];
-        while let Some(dir) = dirs_to_check.pop() {
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                for entry in entries.flatten() {
-                    if let Ok(metadata) = entry.metadata() {
-                        if metadata.is_dir() {
-                            dirs_to_check.push(entry.path());
-                        } else if metadata.is_file() {
-                            if let Ok(modified) = metadata.modified() {
-                                if let Ok(elapsed) = modified.elapsed() {
-                                    if elapsed.as_secs() > max_age {
-                                        let _ = fs::remove_file(entry.path());
-                                    }
+        if path.exists() {
+            // Metadata caches are disposable after a week; cached posters keep
+            // their own 30-day lifetime and are budgeted by `trim_image_cache`.
+            let meta_max_age = 7 * 24 * 60 * 60;
+            let mut dirs_to_check = vec![path];
+            while let Some(dir) = dirs_to_check.pop() {
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        if let Ok(metadata) = entry.metadata() {
+                            if metadata.is_dir() {
+                                dirs_to_check.push(entry.path());
+                            } else if metadata.is_file() {
+                                let is_image = entry
+                                    .path()
+                                    .extension()
+                                    .and_then(|ext| ext.to_str())
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("img"));
+                                let max_age = if is_image {
+                                    IMAGE_CACHE_EXPIRY_SECS
+                                } else {
+                                    meta_max_age
+                                };
+                                if let Ok(modified) = metadata.modified()
+                                    && modified.elapsed().is_ok_and(|elapsed| elapsed.as_secs() > max_age)
+                                {
+                                    let _ = fs::remove_file(entry.path());
                                 }
                             }
                         }
                     }
                 }
             }
+            trim_image_cache_now();
         }
     });
 }
@@ -951,5 +1070,47 @@ mod tests {
             resource_id: Some("res1".to_string()),
         };
         assert_eq!(min_stream_cookie_expiry(&[release]), Some(1899999999));
+    }
+
+    #[test]
+    fn trim_image_dir_enforces_file_count_budget() {
+        let dir = unique_dir("trim_count");
+        for i in 0..8 {
+            fs::write(dir.join(format!("poster_{i}.img")), vec![1u8; 100]).unwrap();
+        }
+        trim_image_dir(&dir, 3, 1024 * 1024, 3600);
+        let remaining = fs::read_dir(&dir).unwrap().count();
+        assert_eq!(remaining, 3, "poster cache must not exceed its file budget");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trim_image_dir_enforces_byte_budget() {
+        let dir = unique_dir("trim_bytes");
+        for i in 0..10 {
+            fs::write(dir.join(format!("poster_{i}.img")), vec![7u8; 100]).unwrap();
+        }
+        trim_image_dir(&dir, 1000, 250, 3600);
+        let (count, bytes): (usize, u64) = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| (1, e.metadata().map(|m| m.len()).unwrap_or(0)))
+            .fold((0, 0), |(c, b), (dc, db)| (c + dc, b + db));
+        assert!(count >= 1, "newest poster should survive");
+        assert!(bytes <= 250, "poster cache bytes {bytes} exceeded budget 250");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_old_cache_background_can_be_scheduled() {
+        // Smoke test: scheduling the previously-unused cleanup must not panic.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            clean_old_cache_background();
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        });
     }
 }

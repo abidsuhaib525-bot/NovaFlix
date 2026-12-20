@@ -41,11 +41,24 @@ impl AppState {
 
     /// Kick off the background tasks that keep state tidy.
     ///
-    /// Currently: expire idle playback sessions. Called once from `main` after
-    /// the state is built, because spawning tasks from a constructor would make
-    /// them impossible to control in tests.
+    /// Currently: expire idle playback sessions, and sweep the on-disk cache
+    /// (stale metadata + poster budget) once at startup and then hourly. Called
+    /// once from `main` after the state is built, because spawning tasks from
+    /// a constructor would make them impossible to control in tests.
     pub fn spawn_background_tasks(&self) {
         Arc::clone(&self.sessions).spawn_reaper();
+
+        // The cache cleanup existed but was never scheduled; on a persistent
+        // volume that let old files accumulate indefinitely.
+        crate::cache::clean_old_cache_background();
+        tokio::spawn(async {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+            ticker.tick().await; // first tick fires immediately
+            loop {
+                ticker.tick().await;
+                crate::cache::clean_old_cache_background();
+            }
+        });
     }
 }
 

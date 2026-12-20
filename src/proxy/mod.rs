@@ -31,7 +31,7 @@ pub mod session;
 
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
 
@@ -149,11 +149,11 @@ pub async fn handle_request(
 }
 
 /// Return a cached rewritten manifest, if it matches this URL.
-fn cached_manifest(session: &PlaybackSession, url: &str) -> Option<Arc<[u8]>> {
+fn cached_manifest(session: &PlaybackSession, url: &str) -> Option<Bytes> {
     let lock = session.manifest_cache.lock().ok()?;
     lock.as_ref()
         .filter(|(cached_url, _)| cached_url == url)
-        .map(|(_, bytes)| Arc::clone(bytes))
+        .map(|(_, bytes)| bytes.clone())
 }
 
 /// Fetch a `.m4s` segment: cache first, then chunked upstream, with prefetch.
@@ -163,9 +163,9 @@ async fn proxy_segment(
     target_url: String,
     range_header: Option<&str>,
 ) -> Response {
-    // Warm the next few segments before serving this one.
-    fetch::spawn_prefetch(Arc::clone(&session), client.clone(), target_url.clone());
-
+    // Prefetching is deliberately off (see `fetch::PREFETCH_LOOKAHEAD`): on a
+    // 512 MB host the speculative multi-range fetches cost more memory than
+    // the latency they hide.
     let (status, content_type, data) = match fetch::fetch_segment(&session, &client, &target_url).await
     {
         Ok(result) => result,
@@ -186,9 +186,11 @@ async fn proxy_segment(
     }
 
     // Honour Range so browser seeking works over the buffered segment.
+    // `slice` is a ref-counted view into the cached bytes, so neither this
+    // path nor `buffered_response` below copies the payload.
     match apply_range_to_buffer(range_header, &data) {
         Some((range_status, content_range, slice)) => {
-            let mut res = Response::new(Body::from(slice.to_vec()));
+            let mut res = Response::new(Body::from(slice));
             *res.status_mut() = range_status;
             {
                 let h = res.headers_mut();
@@ -237,7 +239,7 @@ async fn proxy_subtitle(
     buffered_response(
         StatusCode::OK,
         fetch::subtitle_content_type(sub_url),
-        Arc::from(bytes.as_ref()),
+        bytes,
         None,
     )
 }
@@ -302,9 +304,9 @@ async fn proxy_passthrough(
             )
         };
 
-        let out_bytes: Arc<[u8]> = Arc::from(rewritten.as_bytes());
+        let out_bytes = Bytes::from(rewritten.into_bytes());
         if let Ok(mut lock) = session.manifest_cache.lock() {
-            *lock = Some((target_url.clone(), Arc::clone(&out_bytes)));
+            *lock = Some((target_url.clone(), out_bytes.clone()));
         }
 
         let ct = if crate::util::url::is_hls_url(&target_url) {
@@ -327,10 +329,11 @@ async fn proxy_passthrough(
 fn buffered_response(
     status: StatusCode,
     content_type: &str,
-    body: Arc<[u8]>,
+    body: Bytes,
     extra: Option<(&str, &str)>,
 ) -> Response {
-    let mut response = Response::new(Body::from(body.to_vec()));
+    // `Bytes` moves straight into the body with no copy.
+    let mut response = Response::new(Body::from(body));
     *response.status_mut() = status;
     let headers = response.headers_mut();
     headers.insert(
@@ -447,9 +450,8 @@ mod tests {
         let url = "https://sacdn.example.com/dash/index.mpd".to_string();
 
         // Pre-populate the cache the way a first fetch would.
-        let rewritten = "<MPD>cached</MPD>";
         if let Ok(mut lock) = session.manifest_cache.lock() {
-            *lock = Some((url.clone(), Arc::from(rewritten.as_bytes())));
+            *lock = Some((url.clone(), Bytes::from_static(b"<MPD>cached</MPD>")));
         }
 
         let res = handle_request(session, fetch::build_client(), "/https/sacdn.example.com/dash/index.mpd", None).await;
@@ -462,7 +464,7 @@ mod tests {
 
     #[test]
     fn buffered_response_sets_type_and_private_cache() {
-        let res = buffered_response(StatusCode::OK, "text/vtt", Arc::from(b"WEBVTT".as_slice()), None);
+        let res = buffered_response(StatusCode::OK, "text/vtt", Bytes::from_static(b"WEBVTT"), None);
         assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), "text/vtt");
         assert!(
             res.headers().get(header::CACHE_CONTROL).unwrap().to_str().unwrap().contains("private"),

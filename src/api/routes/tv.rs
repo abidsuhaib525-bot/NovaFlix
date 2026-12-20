@@ -515,10 +515,12 @@ pub struct AddonCatalogQuery {
 /// `https://addon.example.com/catalog/movie/top.json` directly, so the fetch
 /// has to happen here — the same reason playback goes through the proxy.
 ///
-/// Deliberately takes no `State`: installed addons live in `addons.json` under
-/// the config directory, which is the same source `Provider for AddonClient`
-/// reads. Routing through the store here would let the two disagree.
-async fn addon_catalog(Query(query): Query<AddonCatalogQuery>) -> ApiResult<Json<Vec<CatalogItem>>> {
+/// The fetch goes through the shared `AppState` addon client so the connection
+/// pool is reused across requests instead of a fresh client per call.
+async fn addon_catalog(
+    State(state): State<AppState>,
+    Query(query): Query<AddonCatalogQuery>,
+) -> ApiResult<Json<Vec<CatalogItem>>> {
     let manifest = AddonClient::normalize_manifest_url(query.manifest.trim());
     if !crate::net::is_http_url(&manifest) {
         return Err(ApiError::BadRequest(
@@ -560,19 +562,11 @@ async fn addon_catalog(Query(query): Query<AddonCatalogQuery>) -> ApiResult<Json
         ));
     }
 
-    let client = AddonClient::new();
-    let base = AddonClient::base_addon_url(&manifest);
-    let metas = client
-        .fetch_catalog(&base, kind, catalog_id, None)
+    let items = state
+        .service
+        .fetch_addon_catalog(&manifest, kind, catalog_id)
         .await
         .map_err(ApiError::Upstream)?;
-
-    // `meta_to_catalog_item` borrows, so the metas are collected by reference
-    // rather than consumed — the mapping is a pure read of each item.
-    let items: Vec<CatalogItem> = metas
-        .iter()
-        .map(crate::providers::addons::adapter::meta_to_catalog_item)
-        .collect();
 
     Ok(Json(items))
 }
@@ -593,7 +587,10 @@ pub struct InstallRequest {
 }
 
 /// Fetch a manifest and add it to the installed set.
-async fn install_addon(Json(request): Json<InstallRequest>) -> ApiResult<Json<InstalledAddon>> {
+async fn install_addon(
+    State(state): State<AppState>,
+    Json(request): Json<InstallRequest>,
+) -> ApiResult<Json<InstalledAddon>> {
     let manifest_url = crate::providers::addons::client::AddonClient::normalize_manifest_url(
         request.manifest_url.trim(),
     );
@@ -604,8 +601,9 @@ async fn install_addon(Json(request): Json<InstallRequest>) -> ApiResult<Json<In
         ));
     }
 
-    let client = crate::providers::addons::client::AddonClient::new();
-    let manifest = client
+    let manifest = state
+        .service
+        .addon_client
         .fetch_manifest(&manifest_url)
         .await
         .map_err(ApiError::Upstream)?;

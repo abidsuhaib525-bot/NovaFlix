@@ -16,7 +16,10 @@ use tokio::io::{AsyncBufReadExt, AsyncSeekExt, AsyncWriteExt};
 
 const MAX_ATTEMPTS: usize = 4;
 const SEGMENT_THRESHOLD: u64 = 8 * 1024 * 1024;
-const MAX_SEGMENTS: usize = 16;
+/// Most parallel range workers one download may use. Each file downloader
+/// holds a 1 MB `BufWriter` plus reqwest buffers, and several downloads can
+/// run at once, so this is kept modest for a 512 MB host.
+const MAX_SEGMENTS: usize = 8;
 pub const DEFAULT_STREAM_NAME: &str = "MovieBox-Tui_Stream";
 
 pub fn safe_file_stem(value: &str) -> String {
@@ -164,9 +167,57 @@ struct ResumeMetadata {
     segment_progress: Vec<u64>,
 }
 
+/// Build a GET request carrying the task's auth headers.
+///
+/// Malformed header names or values are skipped rather than failing the whole
+/// transfer — one bad header from a provider should not make a title
+/// undownloadable. Headers go on the request, not on a per-task client, so one
+/// process-wide client keeps its connection pool.
+fn request_with_headers(
+    client: &Client,
+    url: &str,
+    headers: &[(String, String)],
+) -> reqwest::RequestBuilder {
+    if headers.is_empty() {
+        return client.get(url);
+    }
+    let mut map = reqwest::header::HeaderMap::new();
+    for (name, value) in headers {
+        let Ok(name) = reqwest::header::HeaderName::from_bytes(name.as_bytes()) else {
+            log::debug!("skipping malformed download header name");
+            continue;
+        };
+        let Ok(value) = reqwest::header::HeaderValue::from_str(value) else {
+            log::debug!("skipping malformed download header value");
+            continue;
+        };
+        map.insert(name, value);
+    }
+    client.get(url).headers(map)
+}
+
 pub async fn download<F>(
     client: &Client,
     url: &str,
+    destination: &Path,
+    cancel: Arc<AtomicBool>,
+    report: F,
+) -> Result<DownloadOutcome, DownloadError>
+where
+    F: FnMut(DownloadProgress),
+{
+    download_with_headers(client, url, &[], destination, cancel, report).await
+}
+
+/// Same transfer, with per-request auth headers applied to every request.
+///
+/// The caller passes one shared `Client` (so its connection pool is reused) and
+/// the task's headers separately, instead of building a whole new client with
+/// `default_headers` for each download.
+pub async fn download_with_headers<F>(
+    client: &Client,
+    url: &str,
+    headers: &[(String, String)],
     destination: &Path,
     cancel: Arc<AtomicBool>,
     mut report: F,
@@ -200,7 +251,7 @@ where
         } else {
             file_len(&partial).await
         };
-        let mut request = client.get(url);
+        let mut request = request_with_headers(client, url, headers);
         if offset > 0 {
             request = request.header(RANGE, format!("bytes={offset}-"));
             if let Some(validator) = metadata.etag.as_ref().or(metadata.last_modified.as_ref()) {
@@ -270,6 +321,7 @@ where
                 match download_segmented(
                     client,
                     url,
+                    headers,
                     destination,
                     &metadata_path,
                     current_metadata,
@@ -470,7 +522,7 @@ where
         .arg("--socket-timeout")
         .arg("30")
         .arg("--concurrent-fragments")
-        .arg("16")
+        .arg("4")
         .arg("--http-chunk-size")
         .arg("95K")
         .arg("--newline")
@@ -719,6 +771,7 @@ where
 async fn download_segmented<F>(
     client: &Client,
     url: &str,
+    headers: &[(String, String)],
     destination: &Path,
     metadata_path: &Path,
     mut metadata: ResumeMetadata,
@@ -770,6 +823,7 @@ where
     for (index, (start, end)) in ranges.iter().copied().enumerate() {
         let client = client.clone();
         let url = url.to_string();
+        let segment_headers = headers.to_vec();
         let path = partial_path.to_path_buf();
         let cancel = cancel.clone();
         let progress_sender = progress_sender.clone();
@@ -779,6 +833,7 @@ where
             download_segment(
                 &client,
                 &url,
+                &segment_headers,
                 &path,
                 start,
                 end,
@@ -902,6 +957,7 @@ where
 async fn download_segment(
     client: &Client,
     url: &str,
+    headers: &[(String, String)],
     path: &Path,
     start: u64,
     end: u64,
@@ -923,8 +979,7 @@ async fn download_segment(
             return Ok(());
         }
         let requested_start = start + existing;
-        let mut request = client
-            .get(url)
+        let mut request = request_with_headers(client, url, headers)
             .header(RANGE, format!("bytes={requested_start}-{end}"));
         if let Some(validator) = &validator {
             request = request.header(IF_RANGE, validator);
@@ -1052,9 +1107,7 @@ fn segment_count(total: u64) -> usize {
     if total < 32 * 1024 * 1024 {
         4
     } else if total < 128 * 1024 * 1024 {
-        8
-    } else if total < 512 * 1024 * 1024 {
-        12
+        6
     } else {
         MAX_SEGMENTS
     }
@@ -1220,9 +1273,13 @@ mod tests {
     #[test]
     fn test_segment_count_scaling() {
         assert_eq!(segment_count(16 * 1024 * 1024), 4);
-        assert_eq!(segment_count(64 * 1024 * 1024), 8);
-        assert_eq!(segment_count(256 * 1024 * 1024), 12);
-        assert_eq!(segment_count(1024 * 1024 * 1024), 16);
+        assert_eq!(segment_count(64 * 1024 * 1024), 6);
+        assert_eq!(segment_count(256 * 1024 * 1024), 8);
+        assert_eq!(segment_count(1024 * 1024 * 1024), 8);
+        assert!(
+            MAX_SEGMENTS <= 8,
+            "range workers per download must stay bounded on a 512 MB host"
+        );
     }
 
     #[tokio::test]
