@@ -42,11 +42,6 @@ function requireStore(env: Env): KVNamespaceLike {
   return env.NOVAFLIX_KV;
 }
 
-function requireDatabase(env: Env): D1DatabaseLike {
-  if (!env.NOVAFLIX_DB) throw new Error('NOVAFLIX_DB binding is not configured');
-  return env.NOVAFLIX_DB;
-}
-
 async function listD1<T>(db: D1DatabaseLike, collection: string): Promise<T[]> {
   const result = await db.prepare(
     'SELECT payload_json FROM library_items WHERE collection = ? AND enabled = 1 ORDER BY sort_time DESC'
@@ -59,7 +54,7 @@ async function upsertD1History(db: D1DatabaseLike, row: Record<string, unknown>)
   const subjectId = String(row.subject_id ?? '');
   const season = Number(row.season ?? 0);
   const episode = Number(row.episode ?? 0);
-  const key = [provider, subjectId, season, episode].join(':');
+  const key = JSON.stringify([provider, subjectId, season, episode]);
   const timestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
   await db.prepare(`INSERT INTO library_items
     (collection, item_key, provider, subject_id, sort_time, enabled, payload_json)
@@ -73,7 +68,7 @@ async function upsertD1History(db: D1DatabaseLike, row: Record<string, unknown>)
 async function toggleD1Favorite(db: D1DatabaseLike, row: Record<string, unknown>): Promise<boolean> {
   const provider = String(row.provider);
   const subjectId = String(row.subject_id);
-  const key = [provider, subjectId, Number(row.stype ?? 1)].join(':');
+  const key = JSON.stringify([provider, subjectId, Number(row.stype ?? 1)]);
   const result = await db.prepare(`INSERT INTO library_items
     (collection, item_key, provider, subject_id, sort_time, enabled, payload_json)
     VALUES ('favorites', ?, ?, ?, ?, 1, ?)
@@ -112,7 +107,7 @@ async function writeArray<T>(kv: KVNamespaceLike, key: string, value: T[]): Prom
 }
 
 function storeUnavailable() {
-  return jsonError(503, 'unavailable', 'Persistent storage is not configured. Create a Cloudflare KV namespace and bind it as NOVAFLIX_KV.');
+  return jsonError(503, 'unavailable', 'Persistent storage is not configured. Bind NOVAFLIX_DB (preferred) or NOVAFLIX_KV (temporary compatibility).');
 }
 
 function notImplemented(feature: string) {
@@ -215,7 +210,7 @@ async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>,
     else {
       const kv = requireStore(c.env);
       const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
-      const key = (x: Record<string, unknown>) => [x.provider, x.subject_id, x.season ?? 0, x.episode ?? 0].join(':');
+      const key = (x: Record<string, unknown>) => JSON.stringify([x.provider, x.subject_id, x.season ?? 0, x.episode ?? 0]);
       await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => key(x) !== key(row))]);
     }
     return c.json(ack());
@@ -225,12 +220,12 @@ app.post('/api/history/progress', (c) => saveProgress(c));
 app.post('/api/history/mark-watched', (c) => saveProgress(c, true));
 app.delete('/api/history/:provider/:subjectId', async (c) => {
   try {
-    const kv = requireStore(c.env);
     const provider = c.req.param('provider');
     const subjectId = c.req.param('subjectId');
     if (c.env.NOVAFLIX_DB) {
       await c.env.NOVAFLIX_DB.prepare("DELETE FROM library_items WHERE collection = 'history' AND provider = ? AND subject_id = ?").bind(provider, subjectId).run();
     } else {
+      const kv = requireStore(c.env);
       const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
       await writeArray(kv, 'history:v1', rows.filter((x) => !(x.provider === provider && x.subject_id === subjectId)));
     }
