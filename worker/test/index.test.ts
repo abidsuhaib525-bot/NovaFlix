@@ -675,7 +675,7 @@ describe('NovaFlix Worker API', () => {
       '#EXT-X-KEY:METHOD=AES-128,URI="key.bin"',
       '#EXTINF:10,Example',
       'segment-1.ts',
-    ].join('\\n'), { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } }));
+    ].join('\n'), { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } }));
     vi.stubGlobal('fetch', upstream);
     const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/master.m3u8'), {}, {
       TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
@@ -706,7 +706,7 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('rejects TV proxy targets and manifest references outside the stream allowlist', async () => {
-    const upstream = vi.fn(async () => new Response('#EXTM3U\\nhttps://evil.example.org/segment.ts\\n', {
+    const upstream = vi.fn(async () => new Response('#EXTM3U\nhttps://evil.example.org/segment.ts\n', {
       status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' },
     }));
     vi.stubGlobal('fetch', upstream);
