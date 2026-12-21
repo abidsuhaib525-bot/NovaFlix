@@ -30,6 +30,7 @@ interface Env {
   DRAMACHI_AUTHORIZED?: string;
   TV_ALLOWED_HOSTS?: string;
   TV_STREAM_ALLOWED_HOSTS?: string;
+  TV_SESSION_SECRET?: string;
   CF_ACCESS_ISSUER?: string;
   CF_ACCESS_AUD?: string;
   CF_ACCESS_ALLOWED_EMAILS?: string;
@@ -883,6 +884,62 @@ function approvedTvPlaylistUrl(raw: string, env: Env): URL | null {
         hostname.endsWith('.internal') || hostname.endsWith('.home.arpa') || !allowedHosts.includes(hostname)) return null;
     return url;
   } catch { return null; }
+}
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
+}
+
+function decodeBase64Url(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4);
+  const binary = atob(normalized);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+async function tvSessionKey(env: Env, usage: KeyUsage[]): Promise<CryptoKey | null> {
+  const secret = env.TV_SESSION_SECRET || '';
+  if (secret.length < 32) return null;
+  return crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, usage);
+}
+
+async function createTvSessionToken(source: string, env: Env): Promise<string | null> {
+  if (!isApprovedTvStreamUrl(source, env)) return null;
+  const key = await tvSessionKey(env, ['sign']);
+  if (!key) return null;
+  const payload = encodeBase64Url(new TextEncoder().encode(JSON.stringify({
+    source, exp: Math.floor(Date.now() / 1000) + 1800,
+  })));
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
+  return payload + '.' + encodeBase64Url(signature);
+}
+
+async function verifyTvSessionToken(token: string, env: Env): Promise<{ source: string; exp: number } | null> {
+  if (!token || token.length > 4096) return null;
+  const [payloadPart, signaturePart, extra] = token.split('.');
+  if (!payloadPart || !signaturePart || extra !== undefined) return null;
+  try {
+    const key = await tvSessionKey(env, ['verify']);
+    if (!key) return null;
+    const valid = await crypto.subtle.verify('HMAC', key, decodeBase64Url(signaturePart), new TextEncoder().encode(payloadPart));
+    if (!valid) return null;
+    const payload: unknown = JSON.parse(new TextDecoder().decode(decodeBase64Url(payloadPart)));
+    if (!isRecord(payload) || typeof payload.source !== 'string' || typeof payload.exp !== 'number') return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.exp < now || payload.exp > now + 1860 || !isApprovedTvStreamUrl(payload.source, env)) return null;
+    return { source: payload.source, exp: payload.exp };
+  } catch { return null; }
+}
+
+function isWithinTvSessionScope(targetRaw: string, sourceRaw: string): boolean {
+  try {
+    const target = new URL(targetRaw);
+    const source = new URL(sourceRaw);
+    if (target.origin !== source.origin) return false;
+    const basePath = source.pathname.slice(0, source.pathname.lastIndexOf('/') + 1);
+    return basePath === '/' ? target.pathname === source.pathname : target.pathname.startsWith(basePath);
+  } catch { return false; }
 }
 
 function parseM3uPlaylist(source: string): Array<{ id: string; tvg_id: string | null; name: string; logo: string; group: string; country: string | null; stream_url: string; url: string }> {
