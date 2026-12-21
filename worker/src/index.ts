@@ -619,11 +619,18 @@ app.put('/api/settings', async (c) => {
     }
     const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...value as Record<string, unknown> };
     if (typeof merged.active_provider !== 'string' || typeof merged.active_theme !== 'string' ||
+        merged.active_theme.length > 64 ||
         !['moviebox', 'fourkhdhub', 'dramachi', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(merged.active_provider)) {
       return jsonError(400, 'bad_request', 'active_provider or active_theme is invalid.');
     }
     for (const key of ['moviebox_enabled','fourkhdhub_enabled','dramachi_enabled','bdix_circleftp_enabled','bdix_dhakaflix_enabled','streaming_enabled','mature_content_enabled','tv_enabled','addons_enabled','autoplay_next_episode']) {
       if (typeof merged[key] !== 'boolean') return jsonError(400, 'bad_request', `${key} must be boolean.`);
+    }
+    if (merged.download_dir !== null && (typeof merged.download_dir !== 'string' || merged.download_dir.length > 1024)) {
+      return jsonError(400, 'bad_request', 'download_dir must be null or a string of at most 1024 characters.');
+    }
+    if (merged.default_quality !== null && (typeof merged.default_quality !== 'string' || merged.default_quality.length > 40)) {
+      return jsonError(400, 'bad_request', 'default_quality must be null or a string of at most 40 characters.');
     }
     await writeSettings(c.env, merged);
     return c.json(merged);
