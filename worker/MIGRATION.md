@@ -107,6 +107,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Port TV playlist configuration CRUD with HTTPS validation and D1/KV persistence.
 - [x] Add typed frontend API client methods and response contracts for TV playlists, channels, and refresh summaries.
 - [x] Add a Settings-page TV playlist manager with add/remove controls and authorization guidance.
+- [x] Add an approved-channel preview in Settings without exposing playback controls before proxy migration.
 - [x] Port TV playlist parsing, channel normalization, and refresh using exact host allowlists, manual redirect rejection, timeouts, and a 15 MiB response cap.
 - [ ] Port TV stream forwarding and HLS rewriting only after the channel stream host authorization and proxy security model is designed.
 - [ ] Replace the local download queue, resumable file writes, and SSE progress
