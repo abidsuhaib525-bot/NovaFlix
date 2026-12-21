@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 
 const testEnv = { APP_ENV: 'development', ACCESS_AUTH_DISABLED: 'true' };
-const request = (input: RequestInfo | URL, init?: RequestInit, env: object = testEnv) => app.request(input, init, env);
+const request = (input: RequestInfo | URL, init?: RequestInit, env?: object) => app.request(input, init, env === undefined ? testEnv : { ...testEnv, ...env });
 
 describe('NovaFlix Worker API', () => {
   it('exposes a health endpoint without requiring optional bindings', async () => {
@@ -16,7 +16,7 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('fails closed when Cloudflare Access configuration is missing', async () => {
-    const response = await request('/api/providers', {}, {});
+    const response = await app.request('/api/providers', {}, {});
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toMatchObject({ kind: 'auth_unconfigured' });
   });
