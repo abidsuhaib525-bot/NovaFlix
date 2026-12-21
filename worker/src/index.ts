@@ -969,7 +969,7 @@ app.get('/api/tv/channels', async (c) => {
 const MAX_TV_MANIFEST_BYTES = 2 * 1024 * 1024;
 
 function resolveTvManifestReference(baseUrl: URL, reference: string): URL {
-  const resolved = resolveTvManifestReference(baseUrl, reference);
+  const resolved = new URL(reference, baseUrl);
   const absolute = /^[a-z][a-z0-9+.-]*:/i.test(reference) || reference.startsWith('//');
   if (!absolute && !reference.includes('?') && baseUrl.search) resolved.search = baseUrl.search;
   return resolved;
