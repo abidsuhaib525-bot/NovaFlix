@@ -409,6 +409,7 @@ async function readBoundedBody(response: Response, maxBytes: number): Promise<Ui
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
@@ -450,7 +451,7 @@ app.get('/api/poster', async (c) => {
     if (declaredSize > MAX_POSTER_BYTES) return jsonError(502, 'upstream', 'Poster image exceeds the size limit.');
     const bytes = await readBoundedBody(upstream, MAX_POSTER_BYTES);
     if (!bytes) return jsonError(502, 'upstream', 'Poster image is empty or exceeds the size limit.');
-    return new Response(bytes, {
+    return new Response(bytes.buffer as ArrayBuffer, {
       headers: {
         'content-type': contentType,
         'content-length': String(bytes.byteLength),
