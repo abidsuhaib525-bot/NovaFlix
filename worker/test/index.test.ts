@@ -239,5 +239,24 @@ describe('NovaFlix Worker API', () => {
       body: JSON.stringify({ moviebox_enabled: 'yes' }),
     }, env);
     expect(invalid.status).toBe(400);
+
+    const invalidDirectory = await app.request('/api/settings', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ download_dir: 42 }),
+    }, env);
+    expect(invalidDirectory.status).toBe(400);
+
+    const invalidQuality = await app.request('/api/settings', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ default_quality: { value: '1080p' } }),
+    }, env);
+    expect(invalidQuality.status).toBe(400);
+
+    const validNullableFields = await app.request('/api/settings', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ download_dir: null, default_quality: '1080p' }),
+    }, env);
+    expect(validNullableFields.status).toBe(200);
+    await expect(validNullableFields.json()).resolves.toMatchObject({ download_dir: null, default_quality: '1080p' });
   });
 });
