@@ -6,6 +6,7 @@ on:
       - migration/hono-cloudflare-workers
     paths:
       - "worker/**"
+      - "web/**"
       - ".github/workflows/worker-ci.yml"
   pull_request:
     paths:
@@ -35,3 +36,9 @@ jobs:
         run: npm audit --audit-level=moderate
       - run: npm run typecheck
       - run: npm test
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+      - name: Typecheck and build frontend
+        working-directory: web
+        run: npm run build
