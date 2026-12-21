@@ -162,7 +162,7 @@ The current Worker intentionally returns HTTP 501 for playback session and proxy
 The Worker now supports owner-authenticated playlist configuration CRUD:
 
 - `GET /api/tv/playlists` lists configured HTTPS playlist URLs.
-- `POST /api/tv/playlists` adds a URL, rejects duplicates, embedded credentials, non-HTTPS schemes, local hostnames, and more than 50 entries.
+- `POST /api/tv/playlists` adds a URL, rejects duplicates, embedded credentials, non-HTTPS schemes, local hostnames, IP-literal hosts, and more than 50 entries.
 - `DELETE /api/tv/playlists/:index` removes a configured entry.
 - Playlist settings use the D1 `app_settings` document (`setting_key = 'tv'`) or the temporary KV compatibility key `tv:v1`.
 
