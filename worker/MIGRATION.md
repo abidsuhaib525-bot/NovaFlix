@@ -109,7 +109,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Add a Settings-page TV playlist manager with add/remove controls and authorization guidance.
 - [x] Add an approved-channel preview in Settings without exposing playback controls before proxy migration.
 - [x] Port TV playlist parsing, channel normalization, and refresh using exact host allowlists, manual redirect rejection, timeouts, and a 15 MiB response cap.
-- [ ] Port TV stream forwarding and HLS rewriting only after the channel stream host authorization and proxy security model is designed.
+- [x] Port TV stream forwarding with exact host allowlisting, GET/HEAD restrictions, single byte-range support, manual redirect rejection, bounded HLS manifests, and allowlist-checked relative/absolute reference rewriting.
 - [ ] Replace the local download queue, resumable file writes, and SSE progress
       with the external media-job service and R2-backed result delivery.
 - [ ] Implement pause/resume/cancel semantics in the media-job service.
@@ -175,4 +175,4 @@ The Worker now supports owner-authenticated playlist configuration CRUD:
 - `DELETE /api/tv/playlists/:index` removes a configured entry.
 - Playlist settings use the D1 `app_settings` document (`setting_key = 'tv'`) or the temporary KV compatibility key `tv:v1`.
 
-These endpoints store configuration. Channel parsing and refresh now fetch only HTTPS playlist files whose exact hostnames appear in `TV_ALLOWED_HOSTS`; redirects are rejected, requests time out, and response bodies are capped at 15 MiB. Returned channel URLs must independently use HTTPS and match an exact hostname in `TV_STREAM_ALLOWED_HOSTS`; malformed or unapproved stream URLs are discarded, and duplicate channel stream URLs are removed. Owners must add only sources they own or are licensed to use. The Worker does not fetch channel stream URLs or proxy HLS segments yet. No default public playlist catalogue is seeded by the Worker.
+These endpoints store configuration. Channel parsing and refresh now fetch only HTTPS playlist files whose exact hostnames appear in `TV_ALLOWED_HOSTS`; redirects are rejected, requests time out, and response bodies are capped at 15 MiB. Returned channel URLs must independently use HTTPS and match an exact hostname in `TV_STREAM_ALLOWED_HOSTS`; malformed or unapproved stream URLs are discarded, and duplicate channel stream URLs are removed. Owners must add only sources they own or are licensed to use. The Worker now proxies only channel URLs on exact `TV_STREAM_ALLOWED_HOSTS` entries. It supports GET/HEAD, single byte ranges, no redirects, a 2 MiB HLS manifest cap, no-store responses, and rejects manifests that reference hosts outside the allowlist. No default public playlist catalogue is seeded by the Worker.
