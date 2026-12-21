@@ -12,7 +12,7 @@
  * instead of erroring, so a hardcoded copy in the client could rot invisibly.
  */
 
-import { Clapperboard, Download, Heart, History, Menu, Puzzle, Search, Settings, X } from 'lucide-react';
+import { Clapperboard, Download, Heart, History, Menu, Puzzle, Search, Settings, Tv, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 
