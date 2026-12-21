@@ -53,6 +53,7 @@ export function TvPage() {
       return;
     }
 
+    const playbackToken = selected.playback_token;
     let disposed = false;
     let onVideoError: (() => void) | null = null;
     setPlaybackState('loading');
@@ -77,7 +78,7 @@ export function TvPage() {
       };
       video.addEventListener('error', onVideoError);
       try {
-        await player.load(api.tvStreamUrl(selected.stream_url, selected.playback_token));
+        await player.load(api.tvStreamUrl(selected.stream_url, playbackToken));
         if (!disposed) setPlaybackState('ready');
       } catch (cause) {
         if (!disposed) {
