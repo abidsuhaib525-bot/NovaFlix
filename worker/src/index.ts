@@ -99,6 +99,46 @@ function storageConfigured(env: Env): boolean {
   return Boolean(env.NOVAFLIX_DB || env.NOVAFLIX_KV);
 }
 
+interface TvSettings { playlists: string[]; show_logos: boolean; }
+
+async function readTvSettings(env: Env): Promise<TvSettings> {
+  let raw: string | null = null;
+  if (env.NOVAFLIX_DB) {
+    const row = await env.NOVAFLIX_DB.prepare("SELECT payload_json FROM app_settings WHERE setting_key = 'tv'").first<{ payload_json: string }>();
+    raw = row?.payload_json ?? null;
+  } else {
+    raw = await requireStore(env).get('tv:v1');
+  }
+  if (!raw) return { playlists: [], show_logos: false };
+  const parsed: unknown = JSON.parse(raw);
+  if (!isRecord(parsed)) throw new Error('Stored TV settings are invalid');
+  const playlists = Array.isArray(parsed.playlists)
+    ? parsed.playlists.filter((item): item is string => typeof item === 'string')
+    : [];
+  return { playlists, show_logos: parsed.show_logos === true };
+}
+
+async function writeTvSettings(env: Env, settings: TvSettings): Promise<void> {
+  const serialized = JSON.stringify(settings);
+  if (env.NOVAFLIX_DB) {
+    await env.NOVAFLIX_DB.prepare("INSERT INTO app_settings (setting_key, payload_json) VALUES ('tv', ?) ON CONFLICT(setting_key) DO UPDATE SET payload_json = excluded.payload_json").bind(serialized).run();
+  } else {
+    await requireStore(env).put('tv:v1', serialized);
+  }
+}
+
+function validatePlaylistSource(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const source = value.trim();
+  if (!source || source.length > 2048) return null;
+  try {
+    const url = new URL(source);
+    if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return null;
+    if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost') || url.hostname.endsWith('.local')) return null;
+    return url.toString();
+  } catch { return null; }
+}
+
 async function readArray<T>(kv: KVNamespaceLike, key: string): Promise<T[]> {
   const raw = await kv.get(key);
   if (!raw) return [];
@@ -768,9 +808,40 @@ app.delete('/api/downloads/:id', () => notImplemented('Download deletion'));
 app.post('/api/playback/session', () => notImplemented('Playback session creation'));
 app.get('/api/playback/:sid/*', () => notImplemented('Manifest and segment proxy'));
 
-app.get('/api/tv/playlists', () => notImplemented('IPTV playlist management'));
-app.post('/api/tv/playlists', () => notImplemented('IPTV playlist management'));
-app.delete('/api/tv/playlists/:index', () => notImplemented('IPTV playlist management'));
+// Playlist configuration is persisted, but this route does not fetch or proxy
+// media. The owner must add only playlists they own or are licensed to use.
+app.get('/api/tv/playlists', async (c) => {
+  try { return c.json((await readTvSettings(c.env)).playlists); }
+  catch { return storeUnavailable(); }
+});
+app.post('/api/tv/playlists', async (c) => {
+  try {
+    const body: unknown = await c.req.json();
+    if (!isRecord(body)) return jsonError(400, 'bad_request', 'Request body must be a JSON object.');
+    const source = validatePlaylistSource(body.source);
+    if (!source) return jsonError(400, 'bad_request', 'source must be a valid HTTPS playlist URL without embedded credentials or a local hostname.');
+    const settings = await readTvSettings(c.env);
+    if (settings.playlists.includes(source)) return jsonError(400, 'bad_request', 'That playlist is already added.');
+    if (settings.playlists.length >= 50) return jsonError(400, 'bad_request', 'At most 50 playlists can be configured.');
+    settings.playlists.push(source);
+    await writeTvSettings(c.env, settings);
+    return c.json(settings.playlists);
+  } catch (error) {
+    if (error instanceof SyntaxError) return jsonError(400, 'bad_request', 'Request body must contain valid JSON.');
+    return storeUnavailable();
+  }
+});
+app.delete('/api/tv/playlists/:index', async (c) => {
+  try {
+    const index = Number(c.req.param('index'));
+    if (!Number.isSafeInteger(index) || index < 0) return jsonError(400, 'bad_request', 'Playlist index must be a non-negative whole number.');
+    const settings = await readTvSettings(c.env);
+    if (index >= settings.playlists.length) return jsonError(404, 'not_found', 'No playlist at that index.');
+    settings.playlists.splice(index, 1);
+    await writeTvSettings(c.env, settings);
+    return c.json(settings.playlists);
+  } catch { return storeUnavailable(); }
+});
 app.get('/api/tv/channels', () => notImplemented('IPTV channel parsing'));
 app.get('/api/tv/stream', () => notImplemented('IPTV stream proxy'));
 app.options('/api/tv/stream', () => new Response(null, { status: 204 }));
