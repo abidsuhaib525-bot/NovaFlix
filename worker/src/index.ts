@@ -189,13 +189,20 @@ async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>,
         typeof body.subject_id !== 'string' || !body.subject_id.trim()) {
       return jsonError(400, 'bad_request', 'provider and subject_id are required.');
     }
-    const position = Number(body.position ?? 0);
-    const duration = body.duration == null ? null : Number(body.duration);
-    if (!Number.isFinite(position) || position < 0 || (duration !== null && (!Number.isFinite(duration) || duration < 0))) {
-      return jsonError(400, 'bad_request', 'position and duration must be non-negative numbers.');
-    }
+    // The normal progress endpoint sends position/duration. The mark-watched
+    // endpoint can receive a WatchHistoryItem, which uses progress_seconds and
+    // duration_seconds. Accept both contracts instead of silently resetting it.
+    const rawPosition = body.position ?? body.progress_seconds ?? 0;
+    const rawDuration = body.duration ?? body.duration_seconds ?? null;
+    const position = Number(rawPosition);
+    const duration = rawDuration == null ? null : Number(rawDuration);
     const season = Number(body.season ?? 0);
     const episode = Number(body.episode ?? 0);
+    if (!Number.isFinite(position) || position < 0 ||
+        (duration !== null && (!Number.isFinite(duration) || duration < 0)) ||
+        !Number.isInteger(season) || season < 0 || !Number.isInteger(episode) || episode < 0) {
+      return jsonError(400, 'bad_request', 'Progress, duration, season, and episode must be valid non-negative numbers.');
+    }
     const row = {
       provider: body.provider, subject_id: body.subject_id, title: String(body.title ?? ''),
       season, episode, timestamp: Math.floor(Date.now() / 1000),
@@ -214,7 +221,10 @@ async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>,
       await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => key(x) !== key(row))]);
     }
     return c.json(ack());
-  } catch { return storeUnavailable(); }
+  } catch (error) {
+    if (error instanceof SyntaxError) return jsonError(400, 'bad_request', 'Request body must contain valid JSON.');
+    return storeUnavailable();
+  }
 }
 app.post('/api/history/progress', (c) => saveProgress(c));
 app.post('/api/history/mark-watched', (c) => saveProgress(c, true));
