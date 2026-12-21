@@ -729,8 +729,9 @@ describe('NovaFlix Worker API', () => {
       'segment-1.ts',
     ].join('\n'), { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } }));
     vi.stubGlobal('fetch', upstream);
-    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/master.m3u8?token=abc'), {}, {
-      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    const streamSource = 'https://streams.example.org/live/master.m3u8?token=abc';
+    const response = await request(await tvStreamPath(streamSource), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
     });
     expect(response.status).toBe(200);
     const manifest = await response.text();
@@ -747,9 +748,10 @@ describe('NovaFlix Worker API', () => {
       headers: { 'content-type': 'video/mp2t', 'content-length': '3', 'content-range': 'bytes 0-2/10' },
     }));
     vi.stubGlobal('fetch', upstream);
-    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/segment.ts'), {
+    const streamSource = 'https://streams.example.org/live/segment.ts';
+    const response = await request(await tvStreamPath(streamSource), {
       headers: { range: 'bytes=0-2' },
-    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org' });
+    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET });
     expect(response.status).toBe(206);
     expect(response.headers.get('content-range')).toBe('bytes 0-2/10');
     expect(response.headers.get('accept-ranges')).toBe('bytes');
@@ -762,14 +764,15 @@ describe('NovaFlix Worker API', () => {
       status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' },
     }));
     vi.stubGlobal('fetch', upstream);
-    const target = await request('/api/tv/stream?url=' + encodeURIComponent('https://evil.example.org/live.m3u8'), {}, {
-      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    const approvedSource = 'https://streams.example.org/live/master.m3u8';
+    const target = await request(await tvStreamPath('https://evil.example.org/live.m3u8', approvedSource), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
     });
     expect(target.status).toBe(403);
     expect(upstream).not.toHaveBeenCalled();
 
-    const manifest = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/master.m3u8'), {}, {
-      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    const manifest = await request(await tvStreamPath(approvedSource), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
     });
     expect(manifest.status).toBe(502);
     await expect(manifest.json()).resolves.toMatchObject({ kind: 'upstream' });
@@ -778,9 +781,10 @@ describe('NovaFlix Worker API', () => {
   it('rejects malformed and multi-range TV proxy requests', async () => {
     const upstream = vi.fn();
     vi.stubGlobal('fetch', upstream);
-    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/segment.ts'), {
+    const streamSource = 'https://streams.example.org/live/segment.ts';
+    const response = await request(await tvStreamPath(streamSource), {
       headers: { range: 'bytes=0-2,4-6' },
-    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org' });
+    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET });
     expect(response.status).toBe(400);
     expect(upstream).not.toHaveBeenCalled();
   });
@@ -790,8 +794,9 @@ describe('NovaFlix Worker API', () => {
     vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL) => new Response('<MPD />', {
       status: 200, headers: { 'content-type': 'application/dash+xml' },
     })));
-    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/master.mpd'), {}, {
-      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    const streamSource = 'https://streams.example.org/live/master.mpd';
+    const response = await request(await tvStreamPath(streamSource), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
     });
     expect(response.status).toBe(501);
   });
@@ -801,8 +806,9 @@ describe('NovaFlix Worker API', () => {
       status: 302, headers: { location: 'https://evil.example.org/segment.ts' },
     }));
     vi.stubGlobal('fetch', upstream);
-    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/segment.ts'), {}, {
-      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    const streamSource = 'https://streams.example.org/live/segment.ts';
+    const response = await request(await tvStreamPath(streamSource), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
     });
     expect(response.status).toBe(502);
     expect((upstream.mock.calls[0]?.[1] as RequestInit).redirect).toBe('manual');
@@ -813,9 +819,10 @@ describe('NovaFlix Worker API', () => {
       status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' },
     }));
     vi.stubGlobal('fetch', upstream);
-    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/master.m3u8'), {
+    const streamSource = 'https://streams.example.org/live/master.m3u8';
+    const response = await request(await tvStreamPath(streamSource), {
       headers: { range: 'bytes=0-10' },
-    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org' });
+    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET });
     expect(response.status).toBe(400);
   });
 
