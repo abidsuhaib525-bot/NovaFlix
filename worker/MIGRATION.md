@@ -64,6 +64,7 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 
 - `NOVAFLIX_DB`: D1 database binding. Apply `worker/migrations/0001_initial.sql` using Wrangler migrations.
 - `NOVAFLIX_KV`: optional temporary compatibility fallback; do not rely on it for concurrent production writes.
+- `TV_ALLOWED_HOSTS`: comma-separated exact hostnames approved by the owner for TV playlist-file fetches. No wildcard or suffix matching is used; redirects are rejected.
 - `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
 - `MEDIA_WORKER_TOKEN`: secret used to authenticate to that service.
 - `CF_ACCESS_ISSUER` and `CF_ACCESS_AUD`: Cloudflare Access issuer and application audience.
@@ -100,7 +101,8 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Validate settings payloads and normalize stale enable flags for provider adapters not yet migrated; reject attempts to activate unavailable providers.
 - [ ] Expand the poster host allowlist only when another provider's image CDN is verified.
 - [x] Port TV playlist configuration CRUD with HTTPS validation and D1/KV persistence.
-- [ ] Port TV playlist parsing, channel normalization, and stream forwarding; fetching must be restricted to owner-approved playlist hosts and bounded response sizes.
+- [x] Port TV playlist parsing, channel normalization, and refresh using exact host allowlists, manual redirect rejection, timeouts, and a 15 MiB response cap.
+- [ ] Port TV stream forwarding and HLS rewriting only after the channel stream host authorization and proxy security model is designed.
 - [ ] Replace the local download queue, resumable file writes, and SSE progress
       with the external media-job service and R2-backed result delivery.
 - [ ] Implement pause/resume/cancel semantics in the media-job service.
@@ -166,4 +168,4 @@ The Worker now supports owner-authenticated playlist configuration CRUD:
 - `DELETE /api/tv/playlists/:index` removes a configured entry.
 - Playlist settings use the D1 `app_settings` document (`setting_key = 'tv'`) or the temporary KV compatibility key `tv:v1`.
 
-These endpoints only store configuration. They do not fetch playlist contents or proxy streams. Owners must add only sources they own or are licensed to use. Channel parsing, refresh, HLS rewriting, and TV stream proxying remain unavailable until a separate authorized-source and SSRF-safe fetch design is implemented. No default public playlist catalogue is seeded by the Worker.
+These endpoints store configuration. Channel parsing and refresh now fetch only HTTPS playlist files whose exact hostnames appear in `TV_ALLOWED_HOSTS`; redirects are rejected, requests time out, response bodies are capped at 15 MiB, malformed stream URLs are discarded, and duplicate channel stream URLs are removed. Owners must add only sources they own or are licensed to use. The Worker does not fetch channel stream URLs or proxy HLS segments yet. No default public playlist catalogue is seeded by the Worker.
