@@ -76,4 +76,47 @@ describe('NovaFlix Worker API', () => {
     await expect(response.json()).resolves.toMatchObject({ kind: 'bad_request' });
   });
 
+
+  it('serves provider capabilities and persisted enable flags', async () => {
+    const values = new Map<string, string>();
+    const env = { NOVAFLIX_KV: {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+      delete: async (key: string) => { values.delete(key); },
+    } };
+    const before = await app.request('/api/providers', {}, env);
+    expect(before.status).toBe(200);
+    const providers = await before.json() as Array<{ kind: string; enabled: boolean; available: boolean }>;
+    expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: true, available: true });
+    expect(providers.find((item) => item.kind === 'bdix_circleftp')).toMatchObject({ enabled: false, available: false });
+
+    const changed = await app.request('/api/providers/enabled', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'dramachi', enabled: false }),
+    }, env);
+    expect(changed.status).toBe(200);
+    const after = await app.request('/api/providers', {}, env);
+    const updated = await after.json() as Array<{ kind: string; enabled: boolean }>;
+    expect(updated.find((item) => item.kind === 'dramachi')?.enabled).toBe(false);
+  });
+
+  it('returns complete default settings and rejects invalid setting types', async () => {
+    const env = { NOVAFLIX_KV: {
+      get: async () => null,
+      put: async () => undefined,
+      delete: async () => undefined,
+    } };
+    const response = await app.request('/api/settings', {}, env);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      active_provider: 'moviebox',
+      moviebox_enabled: true,
+      mature_content_enabled: false,
+    });
+    const invalid = await app.request('/api/settings', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ moviebox_enabled: 'yes' }),
+    }, env);
+    expect(invalid.status).toBe(400);
+  });
 });
