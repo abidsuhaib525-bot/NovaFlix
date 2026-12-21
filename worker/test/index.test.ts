@@ -252,6 +252,18 @@ describe('NovaFlix Worker API', () => {
     expect(enabled.status).toBe(400);
   });
 
+  it('allows safe settings edits while every media provider remains disabled', async () => {
+    const response = await request('/api/settings', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ active_provider: 'dramachi', dramachi_enabled: false, active_theme: 'dark' }),
+    }, {
+      DRAMACHI_AUTHORIZED: undefined,
+      NOVAFLIX_KV: { get: async () => null, put: async () => undefined, delete: async () => undefined },
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ active_provider: 'dramachi', dramachi_enabled: false, active_theme: 'dark' });
+  });
+
   it('respects the stored provider-enabled setting after authorization', async () => {
     const response = await request('/api/search?provider=dramachi&q=example', {}, {
       NOVAFLIX_KV: {
