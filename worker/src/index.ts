@@ -915,6 +915,12 @@ async function createTvSessionToken(source: string, env: Env): Promise<string | 
   return payload + '.' + encodeBase64Url(signature);
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 async function verifyTvSessionToken(token: string, env: Env): Promise<{ source: string; exp: number } | null> {
   if (!token || token.length > 4096) return null;
   const [payloadPart, signaturePart, extra] = token.split('.');
@@ -922,7 +928,7 @@ async function verifyTvSessionToken(token: string, env: Env): Promise<{ source: 
   try {
     const key = await tvSessionKey(env, ['verify']);
     if (!key) return null;
-    const valid = await crypto.subtle.verify('HMAC', key, decodeBase64Url(signaturePart), new TextEncoder().encode(payloadPart));
+    const valid = await crypto.subtle.verify('HMAC', key, toArrayBuffer(decodeBase64Url(signaturePart)), new TextEncoder().encode(payloadPart));
     if (!valid) return null;
     const payload: unknown = JSON.parse(new TextDecoder().decode(decodeBase64Url(payloadPart)));
     if (!isRecord(payload) || typeof payload.source !== 'string' || typeof payload.exp !== 'number') return null;
