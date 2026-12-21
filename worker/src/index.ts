@@ -397,6 +397,72 @@ app.get('/api/details', async (c) => {
   }
 });
 
+
+const POSTER_HOSTS = new Set(['static.nodeobjects.com']);
+const MAX_POSTER_BYTES = 5 * 1024 * 1024;
+async function readBoundedBody(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+app.get('/api/poster', async (c) => {
+  const raw = (c.req.query('url') || '').trim();
+  if (!raw || raw.length > 2048) return jsonError(400, 'bad_request', 'A valid poster URL is required.');
+  let url: URL;
+  try { url = new URL(raw); } catch { return jsonError(400, 'bad_request', 'Poster URL is invalid.'); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || !POSTER_HOSTS.has(url.hostname.toLowerCase())) {
+    return jsonError(400, 'bad_request', 'Poster host is not approved.');
+  }
+  try {
+    const upstream = await fetch(url.toString(), {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+      headers: { Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif' },
+    });
+    if (!upstream.ok || upstream.status >= 300) return jsonError(502, 'upstream', 'Poster source is unavailable.');
+    const contentType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'].includes(contentType)) {
+      return jsonError(502, 'upstream', 'Poster source did not return a supported image.');
+    }
+    const declaredSize = Number(upstream.headers.get('content-length') || 0);
+    if (declaredSize > MAX_POSTER_BYTES) return jsonError(502, 'upstream', 'Poster image exceeds the size limit.');
+    const bytes = await readBoundedBody(upstream, MAX_POSTER_BYTES);
+    if (!bytes) return jsonError(502, 'upstream', 'Poster image is empty or exceeds the size limit.');
+    return new Response(bytes, {
+      headers: {
+        'content-type': contentType,
+        'content-length': String(bytes.byteLength),
+        'cache-control': 'public, max-age=86400, s-maxage=604800',
+        'x-content-type-options': 'nosniff',
+      },
+    });
+  } catch {
+    return jsonError(502, 'upstream', 'Poster source is temporarily unavailable.');
+  }
+});
+
 app.get('/api/search/suggest', () => notImplemented('Search suggestions'));
 app.get('/api/homepage', () => notImplemented('Homepage catalog'));
 app.get('/api/homepage/tabs', () => notImplemented('Homepage tabs'));
@@ -595,7 +661,6 @@ app.get('/api/addons/catalog', () => notImplemented('Stremio addon catalog'));
 app.delete('/api/addons/:index', () => notImplemented('Stremio addon management'));
 app.post('/api/addons/:index/toggle', () => notImplemented('Stremio addon management'));
 
-app.get('/api/poster', () => notImplemented('Poster proxy'));
 app.get('/api/poster/:provider/:id', () => notImplemented('Poster proxy'));
 
 // Keep API misses JSON-shaped. Non-API paths are delegated to the static asset
