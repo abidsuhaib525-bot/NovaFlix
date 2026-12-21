@@ -49,6 +49,26 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('returns the safe homepage tab contract without exposing mature tabs', async () => {
+    const response = await request('/api/homepage/tabs');
+    expect(response.status).toBe(200);
+    const tabs = await response.json() as Array<{ id: string; mature: boolean }>;
+    expect(tabs.length).toBe(9);
+    expect(tabs.every((tab) => tab.mature === false)).toBe(true);
+    expect(tabs.some((tab) => tab.id === '9')).toBe(false);
+  });
+
+  it('returns browse presets matching the frontend contract', async () => {
+    const response = await request('/api/browse/presets');
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      { key: 'trending', label: 'Trending', metric: 'trending', sources: ['1', '5', '7'] },
+      { key: 'top_rated_all_time', label: 'Top Rated', metric: 'rating', sources: ['1', '2', '5', '19'] },
+      { key: 'top_rated_recent', label: 'Top Rated This Month', metric: 'recent_rating', sources: ['1', '2', '18'] },
+      { key: 'most_watched', label: 'Most Watched', metric: 'popularity', sources: ['1', '5', '20'] },
+    ]);
+  });
+
   it('does not pretend native provider work has been migrated', async () => {
     const response = await request('/api/search?provider=moviebox&q=test');
     expect(response.status).toBe(501);
