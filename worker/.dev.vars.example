@@ -2,3 +2,5 @@
 # MEDIA_WORKER_URL=https://your-media-service.example
 # MEDIA_WORKER_TOKEN=replace-with-a-secret
 \n# Cloudflare Access JWT verification (required outside local development)\n# CF_ACCESS_ISSUER=https://your-team.cloudflareaccess.com\n# CF_ACCESS_AUD=your-access-application-audience-tag\n# APP_ENV=development\n# ACCESS_AUTH_DISABLED=true  # local development only; never set in production\n
+# Exact owner-approved HTTPS playlist hosts; no wildcards. Playlist fetching is disabled when empty.
+# TV_ALLOWED_HOSTS=lists.example.org
