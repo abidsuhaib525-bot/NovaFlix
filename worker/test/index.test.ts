@@ -22,7 +22,7 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('rejects protected API requests without a Cloudflare Access assertion', async () => {
-    const response = await request('/api/providers', {}, {
+    const response = await app.request('/api/providers', {}, {
       CF_ACCESS_ISSUER: 'https://example.cloudflareaccess.com',
       CF_ACCESS_AUD: 'expected-audience',
     });
