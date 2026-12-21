@@ -7,7 +7,7 @@ const encoder = new TextEncoder();
 const encode = (value: Uint8Array) => {
   let binary = '';
   for (const byte of value) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+  return btoa(binary).replaceAll('=', '').replaceAll('+', '-').replaceAll('/', '_');
 };
 const encodeJson = (value: unknown) => encode(encoder.encode(JSON.stringify(value)));
 
