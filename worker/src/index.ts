@@ -720,11 +720,24 @@ app.put('/api/settings', async (c) => {
     const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...value as Record<string, unknown> };
     if (typeof merged.active_provider !== 'string' || typeof merged.active_theme !== 'string' ||
         merged.active_theme.length > 64 ||
-        !['moviebox', 'fourkhdhub', 'dramachi', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(merged.active_provider)) {
+        !['moviebox', 'fourkhdhub', 'dramachi', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(merged.active_provider) ||
+        !PROVIDERS.some((provider) => provider.kind === merged.active_provider && provider.available)) {
       return jsonError(400, 'bad_request', 'active_provider or active_theme is invalid.');
     }
     for (const key of ['moviebox_enabled','fourkhdhub_enabled','dramachi_enabled','bdix_circleftp_enabled','bdix_dhakaflix_enabled','streaming_enabled','mature_content_enabled','tv_enabled','addons_enabled','autoplay_next_episode']) {
       if (typeof merged[key] !== 'boolean') return jsonError(400, 'bad_request', `${key} must be boolean.`);
+    }
+    for (const [kind, key] of Object.entries({
+      moviebox: 'moviebox_enabled',
+      fourkhdhub: 'fourkhdhub_enabled',
+      bdix_circleftp: 'bdix_circleftp_enabled',
+      bdix_dhakaflix: 'bdix_dhakaflix_enabled',
+      addons: 'addons_enabled',
+    })) {
+      const provider = PROVIDERS.find((item) => item.kind === kind);
+      if (provider && !provider.available && merged[key] === true) {
+        return jsonError(400, 'bad_request', `Provider ${kind} is not available in the Worker migration yet.`);
+      }
     }
     if (merged.download_dir !== null && (typeof merged.download_dir !== 'string' || merged.download_dir.length > 1024)) {
       return jsonError(400, 'bad_request', 'download_dir must be null or a string of at most 1024 characters.');
