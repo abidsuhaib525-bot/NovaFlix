@@ -25,6 +25,7 @@ interface Env {
   MEDIA_WORKER_URL?: string;
   MEDIA_WORKER_TOKEN?: string;
   APP_ORIGIN?: string;
+  DRAMACHI_API_URL?: string;
 }
 
 type Variables = { requestId: string };
@@ -223,7 +224,67 @@ app.post('/api/providers/enabled', async (c) => {
 // Cloudflare Workers cannot reach private BDIX networks on an end-user ISP.
 // Report them unavailable instead of pretending a probe succeeded.
 app.post('/api/providers/bdix/probe', (c) => c.json({ circleftp: false, dhakaflix: false }));
-app.get('/api/search', () => notImplemented('Search'));
+// Dramachi uses a documented JSON-shaped upstream interface. Keep this adapter
+// isolated from the other providers: their signing and HTML parsing flows differ.
+const DRAMACHI_DEFAULT_API = 'https://api.nodeobjects.com/';
+const DRAMACHI_IMAGE_CDN = 'https://static.nodeobjects.com/thumbnail/';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+app.get('/api/search', async (c) => {
+  const provider = (c.req.query('provider') ?? '').trim().toLowerCase();
+  const query = (c.req.query('q') ?? c.req.query('query') ?? '').trim();
+  const rawPage = c.req.query('page') ?? '1';
+  const page = Number(rawPage);
+  if (!provider) return jsonError(400, 'bad_request', 'provider is required.');
+  if (!['dramachi', 'moviebox', 'fourkhdhub', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(provider)) {
+    return jsonError(400, 'bad_request', 'Unknown provider.');
+  }
+  if (provider !== 'dramachi') return notImplemented(`Search for ${provider}`);
+  if (!query) return c.json([]);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1000) {
+    return jsonError(400, 'bad_request', 'page must be a whole number between 1 and 1000.');
+  }
+  try {
+    const base = new URL(c.env.DRAMACHI_API_URL || DRAMACHI_DEFAULT_API);
+    if (base.protocol !== 'https:') throw new Error('Dramachi API URL must use HTTPS.');
+    base.search = new URLSearchParams({
+      interface: 'search', q: query, filter: 'all', page: String(page),
+    }).toString();
+    const response = await fetch(base.toString(), { signal: AbortSignal.timeout(12000) });
+    if (!response.ok) {
+      return jsonError(response.status === 429 ? 502 : 502, 'upstream', `Dramachi returned HTTP ${response.status}.`);
+    }
+    const payload: unknown = await response.json();
+    if (!isRecord(payload) || (payload.data !== undefined && !Array.isArray(payload.data))) {
+      return jsonError(502, 'upstream', 'Dramachi returned an invalid search response.');
+    }
+    const rows = Array.isArray(payload.data) ? payload.data : [];
+    const items = rows.filter(isRecord).flatMap((row) => {
+      const id = typeof row.id === 'string' ? row.id : '';
+      const title = typeof row.title === 'string' ? row.title : '';
+      if (!id || !title) return [];
+      const content = typeof row.content === 'string' ? row.content.toLowerCase() : '';
+      const category = typeof row.category === 'string' ? row.category.toLowerCase() : '';
+      const isMovie = content === 'movie' || content === 'movies' || category === 'movie' || category === 'movies';
+      const thumb = typeof row.thumb === 'string' && row.thumb.trim() ? row.thumb.trim() : null;
+      return [{
+        id: { provider: 'dramachi', value: id },
+        title,
+        media_type: isMovie ? 'movie' : 'series',
+        year: typeof row.year === 'string' && row.year.trim() ? row.year.trim() : null,
+        poster_url: thumb ? new URL(thumb, DRAMACHI_IMAGE_CDN).toString() : null,
+        season_count: null,
+      }];
+    });
+    return c.json(items);
+  } catch (error) {
+    console.error('Dramachi search failed:', error instanceof Error ? error.message : 'unknown error');
+    return jsonError(502, 'upstream', 'Dramachi search is temporarily unavailable.');
+  }
+});
 app.get('/api/search/suggest', () => notImplemented('Search suggestions'));
 app.get('/api/homepage', () => notImplemented('Homepage catalog'));
 app.get('/api/homepage/tabs', () => notImplemented('Homepage tabs'));
