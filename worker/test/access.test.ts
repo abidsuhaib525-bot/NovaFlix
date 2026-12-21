@@ -56,7 +56,7 @@ describe('Cloudflare Access JWT verification', () => {
     const now = Math.floor(Date.now() / 1000);
     const { token, fetcher } = await signedToken({ iss: issuer, aud: audience, exp: now + 300 });
     const parts = token.split('.');
-    const tampered = parts[0] + '.' + encodeJson({ iss: issuer, aud: audience, exp: now + 300 }) + '.' + parts[2];
+    const tampered = parts[0] + '.' + encodeJson({ iss: issuer, aud: 'changed-audience', exp: now + 300 }) + '.' + parts[2];
     await expect(verifyCloudflareAccessJwt(tampered, issuer, audience, fetcher)).rejects.toThrow();
   });
 
