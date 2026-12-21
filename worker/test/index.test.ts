@@ -66,6 +66,59 @@ describe('NovaFlix Worker API', () => {
     expect(requestedUrl.searchParams.get('page')).toBe('2');
   });
 
+
+  it('maps Dramachi title details and episode lists to the shared media contract', async () => {
+    const upstream = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get('interface') === 'title_v2') {
+        return new Response(JSON.stringify({
+          album: [{ title: 'Example Series', content: 'tv', year: '2022', storyline: 'A story', director: 'Director', genres: 'Drama, Mystery', thumb: 'poster.jpg' }],
+          cast: [{ name: 'Actor One' }, { name: 'Actor Two' }],
+          seasons: {
+            'Season 02': { versions: [{ version_name: 'English Dub', rip: 'rip-two' }] },
+            'Season 01': { versions: [{ version_name: 'Original', rip: 'rip-one' }] },
+          },
+        }), { status: 200 });
+      }
+      if (url.searchParams.get('interface') === 'eplist') {
+        const rip = url.searchParams.get('season');
+        return new Response(JSON.stringify({
+          episode_list: rip === 'rip-one'
+            ? [{ f_title: 'Example S01E02 1080p', fid: 'a' }, { f_title: 'Example S01E01 720p', fid: 'b' }]
+            : [{ f_title: 'Example S02E01 DUB', fid: 'c' }],
+        }), { status: 200 });
+      }
+      throw new Error('Unexpected Dramachi request');
+    });
+    vi.stubGlobal('fetch', upstream);
+    const response = await app.request('/api/details?provider=dramachi&id=title-9');
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      id: { provider: 'dramachi', value: 'title-9' },
+      title: 'Example Series',
+      media_type: 'series',
+      year: '2022',
+      description: 'A story',
+      director: 'Director',
+      stars: 'Actor One, Actor Two',
+      genres: ['Drama', 'Mystery'],
+      seasons: [
+        { number: 1, episodes: [
+          { season: 1, number: 1, title: 'Example S01E01', overview: null },
+          { season: 1, number: 2, title: 'Example S01E02', overview: null },
+        ] },
+        { number: 2, episodes: [
+          { season: 2, number: 1, title: 'Example S02E01', overview: null },
+        ] },
+      ],
+      dubs: [
+        { subject_id: 'title-9::rip-one', language: 'Original', label: 'Season 01: Original' },
+        { subject_id: 'title-9::rip-two', language: 'English Dub', label: 'Season 02: English Dub' },
+      ],
+    });
+    expect(upstream).toHaveBeenCalledTimes(3);
+  });
+
   it('validates provider and pagination on search requests', async () => {
     expect((await app.request('/api/search?q=test')).status).toBe(400);
     expect((await app.request('/api/search?provider=dramachi&q=test&page=0')).status).toBe(400);
