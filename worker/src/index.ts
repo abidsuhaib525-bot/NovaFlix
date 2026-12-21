@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
-import { verifyCloudflareAccessJwt } from './access';
+import { isAccessEmailAllowed, verifyCloudflareAccessJwt } from './access';
 
 type StoredValue = string | ArrayBuffer;
 
@@ -147,7 +147,7 @@ app.use('/api/*', async (c, next) => {
   if (!assertion) return jsonError(401, 'unauthorized', 'A valid Cloudflare Access identity is required.');
   try {
     const claims = await verifyCloudflareAccessJwt(assertion, issuer, audience);
-    if (typeof claims.email !== 'string' || !allowedEmails.includes(claims.email.trim().toLowerCase())) {
+    if (!isAccessEmailAllowed(claims.email, allowedEmails)) {
       return jsonError(403, 'forbidden', 'This Cloudflare Access identity is not authorized for this application.');
     }
   } catch {
