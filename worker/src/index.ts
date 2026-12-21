@@ -905,7 +905,7 @@ function isApprovedTvStreamUrl(raw: string, env: Env): boolean {
     const url = new URL(raw);
     const hostname = url.hostname.toLowerCase();
     const allowedHosts = (env.TV_STREAM_ALLOWED_HOSTS || '').split(',').map((host) => host.trim().toLowerCase()).filter(Boolean);
-    const isIpLiteral = hostname.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(hostname);
+    const isIpLiteral = hostname.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
     return url.protocol === 'https:' && !url.username && !url.password && !url.port && !isIpLiteral &&
       hostname !== 'localhost' && !hostname.endsWith('.localhost') && !hostname.endsWith('.local') &&
       !hostname.endsWith('.internal') && !hostname.endsWith('.home.arpa') && allowedHosts.includes(hostname);
