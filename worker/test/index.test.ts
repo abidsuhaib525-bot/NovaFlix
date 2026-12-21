@@ -31,7 +31,7 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('maps Dramachi search responses to the shared catalog contract', async () => {
-    const upstream = vi.fn(async () => new Response(JSON.stringify({
+    const upstream = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify({
       data: [
         { id: 'film-7', title: 'Example Film', content: 'movies', year: '2024', thumb: 'film.jpg' },
         { id: 'series-8', title: 'Example Series', content: 'tv', year: '2023', thumb: 'series.jpg' },
