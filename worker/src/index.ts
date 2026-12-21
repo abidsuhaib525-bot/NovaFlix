@@ -29,6 +29,7 @@ interface Env {
   DRAMACHI_API_URL?: string;
   CF_ACCESS_ISSUER?: string;
   CF_ACCESS_AUD?: string;
+  CF_ACCESS_ALLOWED_EMAILS?: string;
   APP_ENV?: string;
   ACCESS_AUTH_DISABLED?: string;
 }
@@ -138,11 +139,17 @@ app.use('/api/*', async (c, next) => {
   if (c.env?.APP_ENV === 'development' && c.env.ACCESS_AUTH_DISABLED === 'true') return next();
   const issuer = c.env?.CF_ACCESS_ISSUER;
   const audience = c.env?.CF_ACCESS_AUD;
-  if (!issuer || !audience) return jsonError(503, 'auth_unconfigured', 'Cloudflare Access issuer and audience must be configured.');
+  const allowedEmails = (c.env?.CF_ACCESS_ALLOWED_EMAILS || '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
+  if (!issuer || !audience || allowedEmails.length === 0) {
+    return jsonError(503, 'auth_unconfigured', 'Cloudflare Access issuer, audience, and owner email allowlist must be configured.');
+  }
   const assertion = c.req.header('cf-access-jwt-assertion');
   if (!assertion) return jsonError(401, 'unauthorized', 'A valid Cloudflare Access identity is required.');
   try {
-    await verifyCloudflareAccessJwt(assertion, issuer, audience);
+    const claims = await verifyCloudflareAccessJwt(assertion, issuer, audience);
+    if (typeof claims.email !== 'string' || !allowedEmails.includes(claims.email.trim().toLowerCase())) {
+      return jsonError(403, 'forbidden', 'This Cloudflare Access identity is not authorized for this application.');
+    }
   } catch {
     return jsonError(401, 'unauthorized', 'Cloudflare Access identity could not be verified.');
   }
