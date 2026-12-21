@@ -285,13 +285,124 @@ app.get('/api/search', async (c) => {
     return jsonError(502, 'upstream', 'Dramachi search is temporarily unavailable.');
   }
 });
+
+interface DramachiVersion { version_name?: string; rip?: string; }
+interface DramachiSeasonGroup { versions?: DramachiVersion[]; }
+interface DramachiAlbum {
+  id?: string; title?: string; content?: string; year?: string | null;
+  storyline?: string | null; director?: string | null; genres?: string | null; thumb?: string | null;
+}
+interface DramachiTitlePayload {
+  album?: DramachiAlbum[];
+  cast?: Array<{ name?: string }>;
+  seasons?: Record<string, DramachiSeasonGroup>;
+}
+interface DramachiEpisode {
+  f_title?: string; fid?: string; disk?: string; quality?: string | null; size?: string | null;
+}
+function seasonNumber(name: string): number {
+  const match = /^season\\s*(\\d+)/i.exec(name.trim());
+  return match ? Number(match[1]) : 1;
+}
+function episodeNumber(name: string, fallback: number): number {
+  const cleaned = name.replace(/\\s+(720p|1080p|540p|480p|360p|DUB|hi DUB|ENG Subbed Full)$/i, '').trim();
+  const match = /(?:EPISODE|EP\\.?|E)\\s*[-._ ]?(\\d+)/i.exec(cleaned);
+  if (match) return Number(match[1]);
+  const trailing = /(\\d+)\\s*$/.exec(cleaned);
+  return trailing ? Number(trailing[1]) : fallback;
+}
+function cleanEpisodeTitle(name: string): string {
+  return name.trim().replace(/\\s+(720p|1080p|540p|480p|360p|DUB|hi DUB|ENG Subbed Full)$/i, '').trim();
+}
+async function dramachiJson(url: URL): Promise<unknown> {
+  const response = await fetch(url.toString(), { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error(`Dramachi returned HTTP ${response.status}`);
+  return response.json() as Promise<unknown>;
+}
+function dramachiBase(env: Env): URL {
+  const base = new URL(env.DRAMACHI_API_URL || DRAMACHI_DEFAULT_API);
+  if (base.protocol !== 'https:') throw new Error('Dramachi API URL must use HTTPS.');
+  return base;
+}
+async function dramachiEpisodes(base: URL, titleId: string, rip: string): Promise<DramachiEpisode[]> {
+  const url = new URL(base);
+  url.search = new URLSearchParams({ interface: 'eplist', season: rip, id: titleId }).toString();
+  const payload: unknown = await dramachiJson(url);
+  if (!isRecord(payload) || (payload.episode_list !== undefined && !Array.isArray(payload.episode_list))) {
+    throw new Error('Dramachi returned an invalid episode list.');
+  }
+  return (Array.isArray(payload.episode_list) ? payload.episode_list : []).filter(isRecord) as DramachiEpisode[];
+}
+app.get('/api/details', async (c) => {
+  const provider = (c.req.query('provider') ?? '').trim().toLowerCase();
+  const id = (c.req.query('id') ?? '').trim();
+  if (!provider || !id) return jsonError(400, 'bad_request', 'provider and id are required.');
+  if (provider !== 'dramachi') return notImplemented(`Details for ${provider}`);
+  const [titleId, targetRip] = id.split('::', 2).map((part) => part.trim());
+  if (!titleId) return jsonError(400, 'bad_request', 'id must contain a title identifier.');
+  try {
+    const base = dramachiBase(c.env ?? {});
+    const url = new URL(base);
+    url.search = new URLSearchParams({ interface: 'title_v2', id: titleId }).toString();
+    const payload: unknown = await dramachiJson(url);
+    if (!isRecord(payload) || (payload.album !== undefined && !Array.isArray(payload.album))) {
+      return jsonError(502, 'upstream', 'Dramachi returned invalid title details.');
+    }
+    const album = (Array.isArray(payload.album) ? payload.album : []).find(isRecord) as DramachiAlbum | undefined;
+    if (!album) return jsonError(404, 'not_found', 'Dramachi title was not found.');
+    const seasonsMap = isRecord(payload.seasons) ? payload.seasons as Record<string, DramachiSeasonGroup> : {};
+    const seasonKeys = Object.keys(seasonsMap).sort((a, b) => seasonNumber(a) - seasonNumber(b));
+    const dubs = Object.entries(seasonsMap).flatMap(([seasonKey, group]) =>
+      (Array.isArray(group?.versions) ? group.versions : []).filter(v => typeof v.rip === 'string' && v.rip)
+        .map(v => ({ subject_id: `${titleId}::${v.rip}`, language: v.version_name || '', label: seasonKeys.length > 1 ? `${seasonKey}: ${v.version_name || ''}` : (v.version_name || '') }))
+    ).sort((a, b) => {
+      const priority = (v: string) => /original|^orig$/i.test(v) ? 0 : /english|eng/i.test(v) ? 1 : /dub/i.test(v) ? 2 : 3;
+      return priority(a.language) - priority(b.language);
+    });
+    const isMovie = /^(movie|movies)$/i.test(album.content || '');
+    const seasons = isMovie ? [] : await Promise.all(seasonKeys.map(async key => {
+      const versions = seasonsMap[key]?.versions || [];
+      const selected = (targetRip && versions.find(v => v.rip === targetRip)) || versions[0];
+      const rip = selected?.rip || key;
+      const number = seasonNumber(key);
+      let rows: DramachiEpisode[] = [];
+      try { rows = await dramachiEpisodes(base, titleId, rip); } catch { rows = []; }
+      const seen = new Set<number>();
+      const episodes = rows.map((ep, index) => {
+        const n = episodeNumber(ep.f_title || '', index + 1);
+        return { n, title: cleanEpisodeTitle(ep.f_title || '') };
+      }).filter(ep => {
+        if (seen.has(ep.n)) return false;
+        seen.add(ep.n); return true;
+      }).sort((a, b) => a.n - b.n).map(ep => ({
+        season: number, number: ep.n, title: ep.title || null, overview: null,
+      }));
+      return { number, episodes: episodes.length ? episodes : [{ season: number, number: 1, title: null, overview: null }] };
+    }));
+    const cast = Array.isArray(payload.cast) ? payload.cast.filter(isRecord).map(v => typeof v.name === 'string' ? v.name.trim() : '').filter(Boolean) : [];
+    return c.json({
+      id: { provider: 'dramachi', value: targetRip ? `${titleId}::${targetRip}` : titleId },
+      title: album.title || '', media_type: isMovie ? 'movie' : 'series',
+      year: album.year?.trim() || null, description: album.storyline?.trim() || null,
+      tagline: null, imdb_rating: null, director: album.director?.trim() || null,
+      stars: cast.length ? cast.join(', ') : null, prints: null, audios: null,
+      poster_url: album.thumb?.trim() ? new URL(album.thumb.trim(), DRAMACHI_IMAGE_CDN).toString() : null,
+      duration: null,
+      genres: (album.genres || '').split(',').map(v => v.trim()).filter(Boolean),
+      seasons, dubs,
+    });
+  } catch (error) {
+    console.error('Dramachi details failed:', error instanceof Error ? error.message : 'unknown error');
+    return jsonError(502, 'upstream', 'Dramachi details are temporarily unavailable.');
+  }
+});
+
 app.get('/api/search/suggest', () => notImplemented('Search suggestions'));
 app.get('/api/homepage', () => notImplemented('Homepage catalog'));
 app.get('/api/homepage/tabs', () => notImplemented('Homepage tabs'));
 app.get('/api/browse/presets', () => notImplemented('Browse presets'));
 app.get('/api/browse/all', () => notImplemented('Browse catalog'));
 app.get('/api/browse/:preset', () => notImplemented('Browse catalog'));
-app.get('/api/details', () => notImplemented('Title details'));
 app.get('/api/streams', () => notImplemented('Stream resolution'));
 app.get('/api/streams/resolutions', () => notImplemented('Resolution discovery'));
 app.get('/api/subtitles', () => notImplemented('Subtitle discovery'));
