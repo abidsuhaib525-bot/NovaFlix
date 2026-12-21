@@ -30,6 +30,7 @@ const ACTIONS = [
   { to: paths.history(), label: 'History', icon: History },
   { to: paths.downloads(), label: 'Downloads', icon: Download },
   { to: paths.addons(), label: 'Addons', icon: Puzzle },
+  { to: paths.tv(), label: 'TV', icon: Tv },
   { to: paths.settings(), label: 'Settings', icon: Settings },
 ] as const;
 
