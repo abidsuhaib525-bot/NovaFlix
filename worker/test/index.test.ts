@@ -119,6 +119,29 @@ describe('NovaFlix Worker API', () => {
     expect(upstream).toHaveBeenCalledTimes(3);
   });
 
+
+  it('proxies only approved poster images with a bounded response size', async () => {
+    const upstream = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), {
+      status: 200,
+      headers: { 'content-type': 'image/webp', 'content-length': '3' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await app.request('/api/poster?url=' + encodeURIComponent('https://static.nodeobjects.com/thumbnail/poster.webp'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/webp');
+    expect(response.headers.get('cache-control')).toContain('max-age=86400');
+    expect(Array.from(new Uint8Array(await response.arrayBuffer()))).toEqual([1, 2, 3]);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it('rejects unapproved poster hosts without making an upstream request', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const response = await app.request('/api/poster?url=' + encodeURIComponent('https://example.com/poster.jpg'));
+    expect(response.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it('validates provider and pagination on search requests', async () => {
     expect((await app.request('/api/search?q=test')).status).toBe(400);
     expect((await app.request('/api/search?provider=dramachi&q=test&page=0')).status).toBe(400);
