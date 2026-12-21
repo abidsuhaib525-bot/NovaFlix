@@ -143,12 +143,12 @@ app.get('/api/health', (c) => c.json({
 // not faked. They depend on the Rust provider implementations and need dedicated
 // ports/adapters before these routes can return production data.
 const PROVIDERS = [
-  { kind: 'moviebox', label: 'MovieBox', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: true } },
-  { kind: 'fourkhdhub', label: '4KHDHub', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
+  { kind: 'moviebox', label: 'MovieBox', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: true } },
+  { kind: 'fourkhdhub', label: '4KHDHub', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'dramachi', label: 'Dramachi', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'bdix_circleftp', label: 'CircleFTP (BDIX)', available: false, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'bdix_dhakaflix', label: 'DhakaFlix (BDIX)', available: false, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
-  { kind: 'addons', label: 'Addons', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: false } },
+  { kind: 'addons', label: 'Addons', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: false } },
 ] as const;
 
 const DEFAULT_SETTINGS = {
