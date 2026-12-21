@@ -663,7 +663,7 @@ describe('NovaFlix Worker API', () => {
     const values = new Map<string, string>([
       ['tv:v1', JSON.stringify({ playlists: ['https://lists.example.org/owned.m3u'] })],
     ]);
-    const streamUrl = 'https://streams.example.org/live/news.m3u8';
+    const streamUrl = 'https://streams.example.org/live/news.ts';
     const upstream = vi.fn()
       .mockResolvedValueOnce(new Response('#EXTM3U\n#EXTINF:-1 group-title="News",Local News\n' + streamUrl + '\n', {
         status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' },
