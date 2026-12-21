@@ -813,6 +813,20 @@ describe('NovaFlix Worker API', () => {
     await expect(manifest.json()).resolves.toMatchObject({ kind: 'upstream' });
   });
 
+  it('rejects same-host HLS references outside the signed channel directory', async () => {
+    const source = 'https://streams.example.org/live/master.m3u8';
+    const upstream = vi.fn(async () => new Response('#EXTM3U\nhttps://streams.example.org/other/segment.ts\n', {
+      status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await request(await tvStreamPath(source), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
+    });
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'upstream' });
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
   it('rejects missing, tampered, and expired TV playback tokens', async () => {
     const source = 'https://streams.example.org/live/segment.ts';
     const valid = await makeTvSessionToken(source);
