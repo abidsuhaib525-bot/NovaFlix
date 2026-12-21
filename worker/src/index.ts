@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
+import { verifyCloudflareAccessJwt } from './access';
 
 type StoredValue = string | ArrayBuffer;
 
@@ -26,6 +27,10 @@ interface Env {
   MEDIA_WORKER_TOKEN?: string;
   APP_ORIGIN?: string;
   DRAMACHI_API_URL?: string;
+  CF_ACCESS_ISSUER?: string;
+  CF_ACCESS_AUD?: string;
+  APP_ENV?: string;
+  ACCESS_AUTH_DISABLED?: string;
 }
 
 type Variables = { requestId: string };
@@ -125,6 +130,24 @@ app.use('/api/*', cors({
   exposeHeaders: ['Content-Length', 'Content-Range', 'Accept-Ranges', 'Content-Type'],
   maxAge: 86400,
 }));
+
+app.use('/api/*', async (c, next) => {
+  if (c.req.path === '/api/health') return next();
+  // Explicit local-only escape hatch. It cannot be enabled by omission and is
+  // ignored unless APP_ENV is exactly development.
+  if (c.env?.APP_ENV === 'development' && c.env.ACCESS_AUTH_DISABLED === 'true') return next();
+  const issuer = c.env?.CF_ACCESS_ISSUER;
+  const audience = c.env?.CF_ACCESS_AUD;
+  if (!issuer || !audience) return jsonError(503, 'auth_unconfigured', 'Cloudflare Access issuer and audience must be configured.');
+  const assertion = c.req.header('cf-access-jwt-assertion');
+  if (!assertion) return jsonError(401, 'unauthorized', 'A valid Cloudflare Access identity is required.');
+  try {
+    await verifyCloudflareAccessJwt(assertion, issuer, audience);
+  } catch {
+    return jsonError(401, 'unauthorized', 'Cloudflare Access identity could not be verified.');
+  }
+  await next();
+});
 
 app.use('*', async (c, next) => {
   c.set('requestId', crypto.randomUUID());
