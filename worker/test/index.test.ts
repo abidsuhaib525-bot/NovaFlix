@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 
-const testEnv = { APP_ENV: 'development', ACCESS_AUTH_DISABLED: 'true', DRAMACHI_AUTHORIZED: 'true' };
-const request = (input: RequestInfo | URL, init?: RequestInit, env?: object) => app.request(input, init, env === undefined ? testEnv : { ...testEnv, ...env });
+const testEnv = () => {
+  const values = new Map<string, string>();
+  return {
+    APP_ENV: 'development', ACCESS_AUTH_DISABLED: 'true', DRAMACHI_AUTHORIZED: 'true',
+    NOVAFLIX_KV: {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+      delete: async (key: string) => { values.delete(key); },
+    },
+  };
+};
+const request = (input: RequestInfo | URL, init?: RequestInit, env?: object) => app.request(input, init, { ...testEnv(), ...env });
 
 describe('NovaFlix Worker API', () => {
   it('exposes a health endpoint without requiring optional bindings', async () => {
