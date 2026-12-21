@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 
 type StoredValue = string | ArrayBuffer;
@@ -187,7 +187,7 @@ app.post('/api/history', async (c) => {
   } catch { return storeUnavailable(); }
 });
 
-async function saveProgress(c: Parameters<Parameters<typeof app.post>[1]>[0], completed = false) {
+async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>, completed = false) {
   try {
     const body = await c.req.json<Record<string, unknown>>();
     if (typeof body.provider !== 'string' || !body.provider.trim() ||
