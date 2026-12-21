@@ -7,6 +7,8 @@ sdk: docker
 app_port: 7860
 ---
 
+> **Cloudflare migration (work in progress):** A parallel Hono + TypeScript Worker implementation is being developed on the `migration/hono-cloudflare-workers` branch. The Rust/Axum + Docker backend remains the current implementation and has not been removed. The Worker is not yet feature-complete; see [README-WORKER.md](README-WORKER.md) and [worker/MIGRATION.md](worker/MIGRATION.md) for status and remaining work.
+
 <div align="center">
 
 # 🎬 NovaFlixZone
