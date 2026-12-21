@@ -984,9 +984,9 @@ function resolveTvManifestReference(baseUrl: URL, reference: string): URL {
   return resolved;
 }
 
-function rewriteTvManifest(source: string, baseUrl: URL, env: Env): string | null {
+function rewriteTvManifest(source: string, baseUrl: URL, env: Env, proxyOrigin: string): string | null {
   const output: string[] = [];
-  const proxyUrl = (url: URL) => '/api/tv/stream?url=' + encodeURIComponent(url.toString());
+  const proxyUrl = (url: URL) => new URL('/api/tv/stream?url=' + encodeURIComponent(url.toString()), proxyOrigin).toString();
   for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) { output.push(''); continue; }
@@ -1041,7 +1041,7 @@ app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
       if (declaredSize > MAX_TV_MANIFEST_BYTES) return jsonError(502, 'upstream', 'TV manifest exceeds the size limit.');
       const bytes = await readBoundedBody(upstream, MAX_TV_MANIFEST_BYTES);
       if (!bytes) return jsonError(502, 'upstream', 'TV manifest is empty or exceeds the size limit.');
-      const rewritten = rewriteTvManifest(new TextDecoder().decode(bytes), new URL(raw), c.env);
+      const rewritten = rewriteTvManifest(new TextDecoder().decode(bytes), new URL(raw), c.env, new URL(c.req.url).origin);
       if (rewritten === null) return jsonError(502, 'upstream', 'TV manifest references a host outside the approved stream allowlist.');
       return new Response(rewritten, { status: 200, headers: {
         'content-type': 'application/vnd.apple.mpegurl; charset=utf-8',
