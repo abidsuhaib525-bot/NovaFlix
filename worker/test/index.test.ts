@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 
-const testEnv = { APP_ENV: 'development', ACCESS_AUTH_DISABLED: 'true' };
+const testEnv = { APP_ENV: 'development', ACCESS_AUTH_DISABLED: 'true', DRAMACHI_AUTHORIZED: 'true' };
 const request = (input: RequestInfo | URL, init?: RequestInit, env?: object) => app.request(input, init, env === undefined ? testEnv : { ...testEnv, ...env });
 
 describe('NovaFlix Worker API', () => {
@@ -219,6 +219,27 @@ describe('NovaFlix Worker API', () => {
     const response = await request('/api/poster?url=' + encodeURIComponent('https://example.com/poster.jpg'));
     expect(response.status).toBe(400);
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('keeps Dramachi unavailable until the owner explicitly authorizes the source', async () => {
+    const env = { NOVAFLIX_KV: { get: async () => null, put: async () => undefined, delete: async () => undefined } };
+    const providers = await request('/api/providers', {}, env);
+    const rows = await providers.json() as Array<{ kind: string; available: boolean; enabled: boolean }>;
+    expect(rows.find((row) => row.kind === 'dramachi')).toMatchObject({ available: false, enabled: false });
+
+    const search = await request('/api/search?provider=dramachi&q=example', {}, env);
+    expect(search.status).toBe(503);
+    await expect(search.json()).resolves.toMatchObject({ kind: 'source_not_authorized' });
+
+    const details = await request('/api/details?provider=dramachi&id=title-1', {}, env);
+    expect(details.status).toBe(503);
+    await expect(details.json()).resolves.toMatchObject({ kind: 'source_not_authorized' });
+
+    const enabled = await request('/api/providers/enabled', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'dramachi', enabled: true }),
+    }, env);
+    expect(enabled.status).toBe(400);
   });
 
   it('validates provider and pagination on search requests', async () => {
