@@ -154,3 +154,15 @@ The Worker playback routes must remain unavailable until the following requireme
 - Add tests for private-IP targets, host lookalikes, redirect escapes, header leakage, session isolation/expiry, unregistered subtitles, malformed manifests, and byte ranges before enabling the routes.
 
 The current Worker intentionally returns HTTP 501 for playback session and proxy routes. Keep that behaviour until these controls and the Durable Object-backed session lifecycle are complete.
+
+
+### TV playlist configuration status
+
+The Worker now supports owner-authenticated playlist configuration CRUD:
+
+- `GET /api/tv/playlists` lists configured HTTPS playlist URLs.
+- `POST /api/tv/playlists` adds a URL, rejects duplicates, embedded credentials, non-HTTPS schemes, local hostnames, and more than 50 entries.
+- `DELETE /api/tv/playlists/:index` removes a configured entry.
+- Playlist settings use the D1 `app_settings` document (`setting_key = 'tv'`) or the temporary KV compatibility key `tv:v1`.
+
+These endpoints only store configuration. They do not fetch playlist contents or proxy streams. Owners must add only sources they own or are licensed to use. Channel parsing, refresh, HLS rewriting, and TV stream proxying remain unavailable until a separate authorized-source and SSRF-safe fetch design is implemented. No default public playlist catalogue is seeded by the Worker.
