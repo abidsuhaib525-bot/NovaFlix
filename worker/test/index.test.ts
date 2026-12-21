@@ -408,8 +408,8 @@ describe('NovaFlix Worker API', () => {
     const response = await request('/api/settings', {}, env);
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
-      active_provider: 'moviebox',
-      moviebox_enabled: true,
+      active_provider: 'dramachi',
+      moviebox_enabled: false,
       mature_content_enabled: false,
     });
     const invalid = await request('/api/settings', {
