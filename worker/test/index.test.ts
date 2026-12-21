@@ -646,13 +646,13 @@ describe('NovaFlix Worker API', () => {
         id: 'news.one', tvg_id: 'news.one', name: 'News One',
         logo: 'https://images.example.org/news.png', group: 'News', country: null,
         stream_url: 'https://streams.example.org/news/index.m3u8',
-        url: 'https://streams.example.org/news/index.m3u8',
+        url: 'https://streams.example.org/news/index.m3u8', playback_token: null,
       },
       {
         id: 'https://streams.example.org/music/index.m3u8', tvg_id: null, name: 'Music One',
         logo: '', group: 'Music', country: null,
         stream_url: 'https://streams.example.org/music/index.m3u8',
-        url: 'https://streams.example.org/music/index.m3u8',
+        url: 'https://streams.example.org/music/index.m3u8', playback_token: null,
       },
     ]);
     expect(upstream).toHaveBeenCalledOnce();
