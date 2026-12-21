@@ -233,6 +233,23 @@ export interface FavoriteItem {
   added_at: number;
 }
 
+export interface TvChannel {
+  id: string;
+  tvg_id: string | null;
+  name: string;
+  logo: string;
+  group: string;
+  country: string | null;
+  stream_url: string;
+  url: string;
+}
+
+export interface TvRefreshSummary {
+  ok: boolean;
+  channels: number;
+  failed_playlists: number;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Addons                                                                     */
 /* -------------------------------------------------------------------------- */
