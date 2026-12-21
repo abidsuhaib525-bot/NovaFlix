@@ -17,6 +17,7 @@ The Worker currently provides:
 - Request validation for history/favourite identities, episode numbers, favourite media types, timestamps, and settings fields; malformed JSON is reported as HTTP 400.
 - Dramachi search through its JSON API, with pagination validation, normalized catalog items, and upstream error handling.
 - Static homepage tab and browse-preset contracts matching the Rust API; the adult-only tab is intentionally excluded.
+- Empty search-suggestion queries return an empty list, matching the Rust API; non-empty provider-backed suggestions remain explicitly unimplemented.
 - Provider capability reporting now marks only implemented provider functionality as available; MovieBox, 4KHDHub, and addons remain unavailable until their adapters are ported.
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
