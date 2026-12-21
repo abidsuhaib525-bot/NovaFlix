@@ -241,6 +241,10 @@ app.post('/api/providers/enabled', async (c) => {
     };
     const key = typeof body.kind === 'string' ? enabledKey[body.kind] : undefined;
     if (!key || typeof body.enabled !== 'boolean') return jsonError(400, 'bad_request', 'kind must name a supported provider and enabled must be boolean.');
+    const provider = PROVIDERS.find((item) => item.kind === body.kind);
+    if (body.enabled && provider && !provider.available) {
+      return jsonError(400, 'bad_request', 'This provider is not available in the Worker migration yet.');
+    }
     const settings = await readSettings(c.env);
     settings[key] = body.enabled;
     await writeSettings(c.env, settings);
