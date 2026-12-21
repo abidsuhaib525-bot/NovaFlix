@@ -13,7 +13,7 @@ The Worker currently provides:
   `{ "error": string, "kind": string }` contract.
 - Health endpoint with binding diagnostics.
 - SPA asset fallback through the Workers static-assets binding.
-- KV-backed first-pass history, favourites, and settings endpoints.
+- D1-backed history, favourites, and settings endpoints, with KV retained only as a temporary compatibility fallback.
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
 
@@ -25,7 +25,7 @@ Browser / React SPA
        v
 Cloudflare Worker (Hono + TypeScript)
   |       |          |
-  |       |          +-- KV (initial user settings/history/favourites)
+  |       |          +-- D1 (transactional library/settings persistence)
   |       |
   |       +------------- external media worker (future, trusted service)
   |
@@ -57,17 +57,17 @@ cache behavior must be ported and tested before replacing it.
 
 Configure these in the Cloudflare Worker settings or Wrangler environment:
 
-- `NOVAFLIX_KV`: KV namespace binding for the initial JSON persistence.
+- `NOVAFLIX_DB`: D1 database binding. Apply `worker/migrations/0001_initial.sql` using Wrangler migrations.
+- `NOVAFLIX_KV`: optional temporary compatibility fallback; do not rely on it for concurrent production writes.
 - `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
 - `MEDIA_WORKER_TOKEN`: secret used to authenticate to that service.
 
-The first KV implementation uses read/modify/write JSON documents. Cloudflare KV
-is eventually consistent and does not provide transactions. For concurrent
-multi-user history/favourites writes, replace it with D1 or a Durable Object
-before production.
+D1 is the preferred backend. History upserts use a composite identity and favourite toggles use one atomic SQL upsert, avoiding the lost-update behaviour of KV read/modify/write. The KV fallback remains for compatibility and is not suitable for concurrent production writes. The current schema does not yet implement per-user authentication or tenant isolation; add that before exposing shared accounts.
 
 ## Feature-port checklist
 
+- [x] Add D1 schema and transactional history/favourite persistence primitives.
+- [x] Implement history progress and mark-watched endpoints on the Worker.
 - [ ] Port provider clients: MovieBox signing/session flow, 4KHDHub parsers,
       DramaChi, BDIX CircleFTP/DhakaFlix, and Stremio addons.
 - [ ] Port catalog aggregation, search, suggestions, homepage rails, details,
