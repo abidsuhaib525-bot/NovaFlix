@@ -133,8 +133,10 @@ function validatePlaylistSource(value: unknown): string | null {
   if (!source || source.length > 2048) return null;
   try {
     const url = new URL(source);
-    if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return null;
-    if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost') || url.hostname.endsWith('.local')) return null;
+    const hostname = url.hostname.toLowerCase();
+    const isIpLiteral = hostname.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(hostname);
+    if (url.protocol !== 'https:' || !hostname || url.username || url.password || isIpLiteral) return null;
+    if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') || hostname.endsWith('.internal') || hostname.endsWith('.home.arpa')) return null;
     return url.toString();
   } catch { return null; }
 }
