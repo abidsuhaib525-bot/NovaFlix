@@ -1024,6 +1024,7 @@ app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
     }
     const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
     const manifest = c.req.method === 'GET' && (contentType.includes('mpegurl') || new URL(raw).pathname.toLowerCase().endsWith('.m3u8'));
+    if (manifest && range) return jsonError(400, 'bad_request', 'Byte ranges are not supported for HLS manifests.');
     if (manifest) {
       const declaredSize = Number(upstream.headers.get('content-length') || 0);
       if (declaredSize > MAX_TV_MANIFEST_BYTES) return jsonError(502, 'upstream', 'TV manifest exceeds the size limit.');
