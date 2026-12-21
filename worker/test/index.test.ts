@@ -21,6 +21,15 @@ describe('NovaFlix Worker API', () => {
     await expect(response.json()).resolves.toMatchObject({ kind: 'auth_unconfigured' });
   });
 
+  it('fails closed when the owner email allowlist is missing', async () => {
+    const response = await app.request('/api/providers', {}, {
+      CF_ACCESS_ISSUER: 'https://example.cloudflareaccess.com',
+      CF_ACCESS_AUD: 'expected-audience',
+    });
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'auth_unconfigured' });
+  });
+
   it('rejects protected API requests without a Cloudflare Access assertion', async () => {
     const response = await app.request('/api/providers', {}, {
       CF_ACCESS_ISSUER: 'https://example.cloudflareaccess.com',
