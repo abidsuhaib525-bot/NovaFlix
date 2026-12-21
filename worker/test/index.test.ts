@@ -268,9 +268,9 @@ describe('NovaFlix Worker API', () => {
     const before = await request('/api/providers', {}, env);
     expect(before.status).toBe(200);
     const providers = await before.json() as Array<{ kind: string; enabled: boolean; available: boolean }>;
-    expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: true, available: false });
+    expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: false, available: false });
     expect(providers.find((item) => item.kind === 'dramachi')).toMatchObject({ enabled: true, available: true });
-    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: true, available: false });
+    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: false, available: false });
     expect(providers.find((item) => item.kind === 'addons')).toMatchObject({ enabled: false, available: false });
     expect(providers.find((item) => item.kind === 'bdix_circleftp')).toMatchObject({ enabled: false, available: false });
 
@@ -284,6 +284,48 @@ describe('NovaFlix Worker API', () => {
     expect(updated.find((item) => item.kind === 'dramachi')?.enabled).toBe(false);
   });
 
+
+  it('normalizes stale unavailable provider flags from legacy settings', async () => {
+    const legacy = JSON.stringify({
+      active_provider: 'moviebox',
+      moviebox_enabled: true,
+      fourkhdhub_enabled: true,
+      dramachi_enabled: true,
+    });
+    const env = { NOVAFLIX_KV: {
+      get: async (key: string) => key === 'settings:v1' ? legacy : null,
+      put: async () => undefined,
+      delete: async () => undefined,
+    } };
+    const settingsResponse = await request('/api/settings', {}, env);
+    expect(settingsResponse.status).toBe(200);
+    await expect(settingsResponse.json()).resolves.toMatchObject({
+      active_provider: 'dramachi',
+      moviebox_enabled: false,
+      fourkhdhub_enabled: false,
+      dramachi_enabled: true,
+    });
+    const providersResponse = await request('/api/providers', {}, env);
+    const providers = await providersResponse.json() as Array<{ kind: string; enabled: boolean; available: boolean }>;
+    expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: false, available: false });
+    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: false, available: false });
+  });
+
+  it('rejects unavailable providers in settings updates', async () => {
+    const response = await request('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ active_provider: 'moviebox', moviebox_enabled: true }),
+    }, {
+      NOVAFLIX_KV: {
+        get: async () => null,
+        put: async () => undefined,
+        delete: async () => undefined,
+      },
+    });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'bad_request' });
+  });
 
   it('rejects enabling provider adapters that are not migrated', async () => {
     const response = await request('/api/providers/enabled', {
