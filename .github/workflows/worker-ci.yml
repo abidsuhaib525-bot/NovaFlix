@@ -14,7 +14,7 @@ on:
       - ".github/workflows/worker-ci.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   worker:
@@ -59,3 +59,16 @@ jobs:
           name: frontend-lockfile
           path: web/package-lock.json
           if-no-files-found: error
+      - name: Commit audited frontend lockfile
+        if: github.event_name == 'push' && github.ref == 'refs/heads/migration/hono-cloudflare-workers'
+        working-directory: .
+        run: |
+          if git diff --quiet -- web/package-lock.json; then
+            echo "Frontend lockfile is already current."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add web/package-lock.json
+            git commit -m "Fix vulnerable frontend dependency lockfile"
+            git push origin HEAD:migration/hono-cloudflare-workers
+          fi
