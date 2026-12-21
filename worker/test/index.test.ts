@@ -253,6 +253,31 @@ describe('NovaFlix Worker API', () => {
     expect(statements).toHaveLength(1);
   });
 
+  it('rejects invalid history and favourite identities before persistence', async () => {
+    const env = { NOVAFLIX_KV: {
+      get: async () => null,
+      put: async () => undefined,
+      delete: async () => undefined,
+    } };
+    const invalidSeason = await app.request('/api/history', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', season: -1 }),
+    }, env);
+    expect(invalidSeason.status).toBe(400);
+
+    const invalidFavoriteType = await app.request('/api/favorites', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', stype: 'series' }),
+    }, env);
+    expect(invalidFavoriteType.status).toBe(400);
+
+    const malformedFavorite = await app.request('/api/favorites', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: '{broken',
+    }, env);
+    expect(malformedFavorite.status).toBe(400);
+  });
+
   it('returns complete default settings and rejects invalid setting types', async () => {
     const env = { NOVAFLIX_KV: {
       get: async () => null,
