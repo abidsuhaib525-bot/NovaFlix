@@ -207,7 +207,7 @@ async function readSettings(env: Env): Promise<Record<string, unknown>> {
     const raw = await requireStore(env).get('settings:v1');
     stored = raw ? JSON.parse(raw) as Record<string, unknown> : {};
   }
-  const settings = { ...DEFAULT_SETTINGS, ...stored };
+  const settings: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...stored };
   // Do not surface stale Rust-era enable flags as usable Worker providers.
   const unavailableFlags: Record<string, string> = {
     moviebox: 'moviebox_enabled',
