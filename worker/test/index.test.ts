@@ -494,6 +494,10 @@ describe('NovaFlix Worker API', () => {
       'http://media.example.org/list.m3u',
       'https://user:pass@media.example.org/list.m3u',
       'https://localhost/list.m3u',
+      'https://127.0.0.1/list.m3u',
+      'https://192.168.1.10/list.m3u',
+      'https://[::1]/list.m3u',
+      'https://nas.internal/list.m3u',
       'file:///etc/passwd',
       'not-a-url',
     ]) {
