@@ -494,7 +494,13 @@ app.get('/api/poster', async (c) => {
   }
 });
 
-app.get('/api/search/suggest', () => notImplemented('Search suggestions'));
+app.get('/api/search/suggest', (c) => {
+  const query = (c.req.query('q') || '').trim();
+  // Match the Rust API's harmless empty-query behavior without pretending that
+  // a provider-backed suggestion adapter has been migrated.
+  if (!query) return c.json([]);
+  return notImplemented('Search suggestions');
+});
 app.get('/api/homepage', () => notImplemented('Homepage catalog'));
 
 // These are static API contracts from the Rust backend. The adult-only tab is
