@@ -70,8 +70,9 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Add D1 schema and transactional history/favourite persistence primitives.
 - [x] Implement history progress and mark-watched endpoints on the Worker.
 - [x] Port the Dramachi search request and map its results to the shared catalog contract.
+- [x] Port Dramachi title metadata, language variants, and season episode listings.
 - [ ] Port remaining provider clients: MovieBox signing/session flow, 4KHDHub
-      parsers and mirror resolution, Dramachi details/episodes, BDIX
+      parsers and mirror resolution, BDIX
       CircleFTP/DhakaFlix, and Stremio addon management.
 - [ ] Port catalog aggregation, search for remaining providers, suggestions,
       homepage rails, details, streams, resolutions, and subtitle selection.
