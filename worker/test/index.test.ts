@@ -15,6 +15,21 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('fails closed when Cloudflare Access configuration is missing', async () => {
+    const response = await request('/api/providers', {}, {});
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'auth_unconfigured' });
+  });
+
+  it('rejects protected API requests without a Cloudflare Access assertion', async () => {
+    const response = await request('/api/providers', {}, {
+      CF_ACCESS_ISSUER: 'https://example.cloudflareaccess.com',
+      CF_ACCESS_AUD: 'expected-audience',
+    });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'unauthorized' });
+  });
+
   it('keeps API errors compatible with the frontend error contract', async () => {
     const response = await request('/api/unknown');
     expect(response.status).toBe(404);
