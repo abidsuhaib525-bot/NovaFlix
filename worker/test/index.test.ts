@@ -642,6 +642,27 @@ describe('NovaFlix Worker API', () => {
     expect(String(upstream.mock.calls[0]?.[0])).toBe('https://lists.example.org/owned.m3u');
   });
 
+  it('does not fetch TV playlists when TV is disabled in settings', async () => {
+    const values = new Map<string, string>([
+      ['tv:v1', JSON.stringify({ playlists: ['https://lists.example.org/owned.m3u'] })],
+      ['settings:v1', JSON.stringify({ tv_enabled: false })],
+    ]);
+    const upstream = vi.fn(async (_input: RequestInfo | URL) => new Response('#EXTM3U'));
+    vi.stubGlobal('fetch', upstream);
+    const response = await request('/api/tv/channels', {}, {
+      TV_ALLOWED_HOSTS: 'lists.example.org',
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+      NOVAFLIX_KV: {
+        get: async (key: string) => values.get(key) ?? null,
+        put: async () => undefined,
+        delete: async () => undefined,
+      },
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([]);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it('does not fetch a TV playlist host outside the exact allowlist', async () => {
     const values = new Map<string, string>([
       ['tv:v1', JSON.stringify({ playlists: ['https://lists.example.org/owned.m3u'] })],
