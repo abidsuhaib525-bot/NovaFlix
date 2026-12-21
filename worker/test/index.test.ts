@@ -668,4 +668,69 @@ describe('NovaFlix Worker API', () => {
     await expect(response.json()).resolves.toEqual({ ok: true, channels: 0, failed_playlists: 1 });
   });
 
+
+  it('rewrites approved HLS manifest references through the TV proxy', async () => {
+    const upstream = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => new Response([
+      '#EXTM3U',
+      '#EXT-X-KEY:METHOD=AES-128,URI="key.bin"',
+      '#EXTINF:10,Example',
+      'segment-1.ts',
+    ].join('\\n'), { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/master.m3u8'), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    });
+    expect(response.status).toBe(200);
+    const manifest = await response.text();
+    expect(manifest).toContain('/api/tv/stream?url=https%3A%2F%2Fstreams.example.org%2Flive%2Fkey.bin');
+    expect(manifest).toContain('/api/tv/stream?url=https%3A%2F%2Fstreams.example.org%2Flive%2Fsegment-1.ts');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(upstream).toHaveBeenCalledOnce();
+    expect((upstream.mock.calls[0]?.[1] as RequestInit).redirect).toBe('manual');
+  });
+
+  it('preserves byte-range semantics for approved TV stream segments', async () => {
+    const upstream = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => new Response(new Uint8Array([1, 2, 3]), {
+      status: 206,
+      headers: { 'content-type': 'video/mp2t', 'content-length': '3', 'content-range': 'bytes 0-2/10' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/segment.ts'), {
+      headers: { range: 'bytes=0-2' },
+    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org' });
+    expect(response.status).toBe(206);
+    expect(response.headers.get('content-range')).toBe('bytes 0-2/10');
+    expect(response.headers.get('accept-ranges')).toBe('bytes');
+    expect(Array.from(new Uint8Array(await response.arrayBuffer()))).toEqual([1, 2, 3]);
+    expect((upstream.mock.calls[0]?.[1] as RequestInit).headers).toMatchObject({ Range: 'bytes=0-2' });
+  });
+
+  it('rejects TV proxy targets and manifest references outside the stream allowlist', async () => {
+    const upstream = vi.fn(async () => new Response('#EXTM3U\\nhttps://evil.example.org/segment.ts\\n', {
+      status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+    const target = await request('/api/tv/stream?url=' + encodeURIComponent('https://evil.example.org/live.m3u8'), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    });
+    expect(target.status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
+
+    const manifest = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/master.m3u8'), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    });
+    expect(manifest.status).toBe(502);
+    await expect(manifest.json()).resolves.toMatchObject({ kind: 'upstream' });
+  });
+
+  it('rejects malformed and multi-range TV proxy requests', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/segment.ts'), {
+      headers: { range: 'bytes=0-2,4-6' },
+    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org' });
+    expect(response.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
 });
