@@ -17,3 +17,5 @@
 # TV_ALLOWED_HOSTS=lists.example.org
 # Exact owner-approved HTTPS channel stream hosts; no wildcards.
 # TV_STREAM_ALLOWED_HOSTS=streams.example.org
+# Secret used to sign short-lived channel-scoped TV playback tokens (32+ characters).
+# TV_SESSION_SECRET=replace-with-a-random-secret-of-at-least-32-characters
