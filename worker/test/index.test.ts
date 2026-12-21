@@ -81,6 +81,25 @@ describe('NovaFlix Worker API', () => {
     ]);
   });
 
+  it('keeps homepage catalogue requests explicitly unavailable until a real source is ported', async () => {
+    const response = await request('/api/homepage?tab_id=1&page=1');
+    expect(response.status).toBe(501);
+    await expect(response.json()).resolves.toMatchObject({
+      kind: 'unavailable',
+      error: expect.stringContaining('Homepage catalog'),
+    });
+  });
+
+  it('does not fabricate browse rankings without upstream ranking metrics', async () => {
+    const all = await request('/api/browse/all');
+    expect(all.status).toBe(501);
+    await expect(all.json()).resolves.toMatchObject({ kind: 'unavailable' });
+
+    const single = await request('/api/browse/trending');
+    expect(single.status).toBe(501);
+    await expect(single.json()).resolves.toMatchObject({ kind: 'unavailable' });
+  });
+
   it('does not pretend native provider work has been migrated', async () => {
     const response = await request('/api/search?provider=moviebox&q=test');
     expect(response.status).toBe(501);
