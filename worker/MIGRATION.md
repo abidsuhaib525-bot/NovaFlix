@@ -110,6 +110,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Add an approved-channel preview in Settings without exposing playback controls before proxy migration.
 - [x] Port TV playlist parsing, channel normalization, and refresh using exact host allowlists, manual redirect rejection, timeouts, and a 15 MiB response cap.
 - [x] Port TV stream forwarding with exact host allowlisting, GET/HEAD restrictions, single byte-range support, manual redirect rejection, bounded HLS manifests, and allowlist-checked relative/absolute reference rewriting.
+- [ ] Connect approved TV channels to the frontend player and handle live-stream progress without treating live playback as a completed movie.
 - [ ] Replace the local download queue, resumable file writes, and SSE progress
       with the external media-job service and R2-backed result delivery.
 - [ ] Implement pause/resume/cancel semantics in the media-job service.
