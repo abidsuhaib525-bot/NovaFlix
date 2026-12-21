@@ -118,7 +118,7 @@ function notImplemented(feature: string) {
 app.use('/api/*', cors({
   // Same-origin requests need no CORS. For split deployments, explicitly set
   // APP_ORIGIN to the one trusted frontend origin instead of allowing every site.
-  origin: (origin, c) => c.env.APP_ORIGIN && origin === c.env.APP_ORIGIN ? origin : '',
+  origin: (origin, c) => c.env?.APP_ORIGIN && origin === c.env.APP_ORIGIN ? origin : '',
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'Range'],
   exposeHeaders: ['Content-Length', 'Content-Range', 'Accept-Ranges', 'Content-Type'],
