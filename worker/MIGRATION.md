@@ -14,6 +14,7 @@ The Worker currently provides:
 - Health endpoint with binding diagnostics.
 - SPA asset fallback through the Workers static-assets binding.
 - D1-backed history, favourites, and settings endpoints, with KV retained only as a temporary compatibility fallback.
+- Dramachi search through its JSON API, with pagination validation, normalized catalog items, and upstream error handling.
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
 
@@ -68,10 +69,12 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 
 - [x] Add D1 schema and transactional history/favourite persistence primitives.
 - [x] Implement history progress and mark-watched endpoints on the Worker.
-- [ ] Port provider clients: MovieBox signing/session flow, 4KHDHub parsers,
-      DramaChi, BDIX CircleFTP/DhakaFlix, and Stremio addons.
-- [ ] Port catalog aggregation, search, suggestions, homepage rails, details,
-      streams, resolutions, and subtitle selection.
+- [x] Port the Dramachi search request and map its results to the shared catalog contract.
+- [ ] Port remaining provider clients: MovieBox signing/session flow, 4KHDHub
+      parsers and mirror resolution, Dramachi details/episodes, BDIX
+      CircleFTP/DhakaFlix, and Stremio addon management.
+- [ ] Port catalog aggregation, search for remaining providers, suggestions,
+      homepage rails, details, streams, resolutions, and subtitle selection.
 - [ ] Port playback session creation and secure proxying of HLS/DASH manifests,
       segments, byte ranges, and subtitles. Preserve the existing host/session
       restrictions and rewrite relative manifest URLs correctly.
