@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 
 describe('NovaFlix Worker API', () => {
@@ -22,10 +22,55 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('does not pretend native provider work has been migrated', async () => {
-    const response = await app.request('/api/search?q=test');
+    const response = await app.request('/api/search?provider=moviebox&q=test');
     expect(response.status).toBe(501);
     await expect(response.json()).resolves.toMatchObject({ kind: 'unavailable' });
   });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('maps Dramachi search responses to the shared catalog contract', async () => {
+    const upstream = vi.fn(async () => new Response(JSON.stringify({
+      data: [
+        { id: 'film-7', title: 'Example Film', content: 'movies', year: '2024', thumb: 'film.jpg' },
+        { id: 'series-8', title: 'Example Series', content: 'tv', year: '2023', thumb: 'series.jpg' },
+        { title: 'Missing ID' },
+      ],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await app.request('/api/search?provider=dramachi&q=example&page=2');
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      {
+        id: { provider: 'dramachi', value: 'film-7' },
+        title: 'Example Film',
+        media_type: 'movie',
+        year: '2024',
+        poster_url: 'https://static.nodeobjects.com/thumbnail/film.jpg',
+        season_count: null,
+      },
+      {
+        id: { provider: 'dramachi', value: 'series-8' },
+        title: 'Example Series',
+        media_type: 'series',
+        year: '2023',
+        poster_url: 'https://static.nodeobjects.com/thumbnail/series.jpg',
+        season_count: null,
+      },
+    ]);
+    expect(upstream).toHaveBeenCalledOnce();
+    const requestedUrl = new URL(String(upstream.mock.calls[0]?.[0]));
+    expect(requestedUrl.searchParams.get('interface')).toBe('search');
+    expect(requestedUrl.searchParams.get('q')).toBe('example');
+    expect(requestedUrl.searchParams.get('page')).toBe('2');
+  });
+
+  it('validates provider and pagination on search requests', async () => {
+    expect((await app.request('/api/search?q=test')).status).toBe(400);
+    expect((await app.request('/api/search?provider=dramachi&q=test&page=0')).status).toBe(400);
+  });
+
   it('accepts the frontend WatchHistoryItem shape for mark-watched', async () => {
     const values = new Map<string, string>();
     const env = {
