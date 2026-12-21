@@ -252,6 +252,18 @@ describe('NovaFlix Worker API', () => {
     expect(enabled.status).toBe(400);
   });
 
+  it('respects the stored provider-enabled setting after authorization', async () => {
+    const response = await request('/api/search?provider=dramachi&q=example', {}, {
+      NOVAFLIX_KV: {
+        get: async (key: string) => key === 'settings:v1' ? JSON.stringify({ dramachi_enabled: false }) : null,
+        put: async () => undefined,
+        delete: async () => undefined,
+      },
+    });
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'provider_disabled' });
+  });
+
   it('validates provider and pagination on search requests', async () => {
     expect((await request('/api/search?q=test')).status).toBe(400);
     expect((await request('/api/search?provider=dramachi&q=test&page=0')).status).toBe(400);
