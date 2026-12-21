@@ -1026,10 +1026,15 @@ app.get('/api/tv/channels', async (c) => {
       if (channels.length >= MAX_TV_CHANNELS) break;
     }
     const seen = new Set<string>();
-    return c.json(channels.filter((channel) => {
+    const unique = channels.filter((channel) => {
       if (seen.has(channel.stream_url)) return false;
       seen.add(channel.stream_url); return true;
-    }).slice(0, MAX_TV_CHANNELS));
+    }).slice(0, MAX_TV_CHANNELS);
+    const withSessions = await Promise.all(unique.map(async (channel) => ({
+      ...channel,
+      playback_token: await createTvSessionToken(channel.stream_url, c.env),
+    })));
+    return c.json(withSessions);
   } catch { return storeUnavailable(); }
 });
 const MAX_TV_MANIFEST_BYTES = 2 * 1024 * 1024;
