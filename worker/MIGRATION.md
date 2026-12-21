@@ -18,7 +18,7 @@ The Worker currently provides:
 - Dramachi search through its JSON API, with pagination validation, normalized catalog items, and upstream error handling.
 - Static homepage tab and browse-preset contracts matching the Rust API; the adult-only tab is intentionally excluded.
 - Empty search-suggestion queries return an empty list, matching the Rust API; non-empty provider-backed suggestions remain explicitly unimplemented.
-- Provider capability reporting now marks only implemented provider functionality as available; MovieBox, 4KHDHub, and addons remain unavailable until their adapters are ported.
+- Provider capability reporting now marks only implemented provider functionality as available; attempts to enable an unavailable provider adapter are rejected rather than persisting a misleading enabled state.
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
 
