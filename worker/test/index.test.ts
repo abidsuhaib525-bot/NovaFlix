@@ -13,6 +13,16 @@ const testEnv = () => {
   };
 };
 const request = (input: RequestInfo | URL, init?: RequestInit, env?: object) => app.request(input, init, { ...testEnv(), ...env });
+const TV_SESSION_SECRET = 'test-tv-session-secret-with-at-least-32-characters';
+async function makeTvSessionToken(source: string): Promise<string> {
+  const payload = btoa(Array.from(new TextEncoder().encode(JSON.stringify({ source, exp: Math.floor(Date.now() / 1000) + 1800 })), (byte) => String.fromCharCode(byte)).join(''))
+    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(TV_SESSION_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
+  const encodedSignature = btoa(Array.from(signature, (byte) => String.fromCharCode(byte)).join(''))
+    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
+  return payload + '.' + encodedSignature;
+}
 
 describe('NovaFlix Worker API', () => {
   it('exposes a health endpoint without requiring optional bindings', async () => {
