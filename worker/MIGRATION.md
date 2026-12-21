@@ -11,7 +11,8 @@ The Worker currently provides:
 - Hono + TypeScript entrypoint using the Cloudflare Workers runtime.
 - API CORS and JSON error responses matching the existing
   `{ "error": string, "kind": string }` contract.
-- Health endpoint with binding diagnostics (public for uptime checks).\n- Verified Cloudflare Access JWT middleware on all other `/api/*` routes. It validates RS256 signatures against the Access JWKS endpoint, then checks issuer, audience, expiration, not-before, and issue-time claims. It also checks the verified JWT email against `CF_ACCESS_ALLOWED_EMAILS`. Missing configuration fails closed with HTTP 503; missing or invalid assertions return HTTP 401, and non-allowlisted identities return HTTP 403.
+- Health endpoint with binding diagnostics (public for uptime checks).
+- Verified Cloudflare Access JWT middleware on all other `/api/*` routes. It validates RS256 signatures against the Access JWKS endpoint, then checks issuer, audience, expiration, not-before, and issue-time claims. It also checks the verified JWT email against `CF_ACCESS_ALLOWED_EMAILS`. Missing configuration fails closed with HTTP 503; missing or invalid assertions return HTTP 401, and non-allowlisted identities return HTTP 403.
 - SPA asset fallback through the Workers static-assets binding.
 - D1-backed history, favourites, and settings endpoints, with KV retained only as a temporary compatibility fallback.
 - Request validation for history/favourite identities, episode numbers, favourite media types, timestamps, and settings fields; malformed JSON is reported as HTTP 400.
