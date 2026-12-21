@@ -27,6 +27,7 @@ interface Env {
   MEDIA_WORKER_TOKEN?: string;
   APP_ORIGIN?: string;
   DRAMACHI_API_URL?: string;
+  DRAMACHI_AUTHORIZED?: string;
   TV_ALLOWED_HOSTS?: string;
   TV_STREAM_ALLOWED_HOSTS?: string;
   CF_ACCESS_ISSUER?: string;
@@ -219,18 +220,24 @@ app.get('/api/health', (c) => c.json({
 const PROVIDERS = [
   { kind: 'moviebox', label: 'MovieBox', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: true } },
   { kind: 'fourkhdhub', label: '4KHDHub', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
-  { kind: 'dramachi', label: 'Dramachi', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
+  { kind: 'dramachi', label: 'Dramachi', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'bdix_circleftp', label: 'CircleFTP (BDIX)', available: false, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'bdix_dhakaflix', label: 'DhakaFlix (BDIX)', available: false, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'addons', label: 'Addons', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: false } },
 ] as const;
+
+function providersFor(env: Env) {
+  return PROVIDERS.map((provider) => provider.kind === 'dramachi'
+    ? { ...provider, available: env.DRAMACHI_AUTHORIZED === 'true' }
+    : provider);
+}
 
 const DEFAULT_SETTINGS = {
   active_provider: 'dramachi',
   active_theme: '',
   moviebox_enabled: false,
   fourkhdhub_enabled: false,
-  dramachi_enabled: true,
+  dramachi_enabled: false,
   bdix_circleftp_enabled: false,
   bdix_dhakaflix_enabled: false,
   streaming_enabled: true,
@@ -252,6 +259,8 @@ async function readSettings(env: Env): Promise<Record<string, unknown>> {
     stored = raw ? JSON.parse(raw) as Record<string, unknown> : {};
   }
   const settings: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...stored };
+  const providers = providersFor(env);
+  if (env.DRAMACHI_AUTHORIZED === 'true' && stored.dramachi_enabled === undefined) settings.dramachi_enabled = true;
   // Do not surface stale Rust-era enable flags as usable Worker providers.
   const unavailableFlags: Record<string, string> = {
     moviebox: 'moviebox_enabled',
@@ -259,12 +268,13 @@ async function readSettings(env: Env): Promise<Record<string, unknown>> {
     bdix_circleftp: 'bdix_circleftp_enabled',
     bdix_dhakaflix: 'bdix_dhakaflix_enabled',
     addons: 'addons_enabled',
+    dramachi: 'dramachi_enabled',
   };
   for (const [kind, key] of Object.entries(unavailableFlags)) {
-    const provider = PROVIDERS.find((item) => item.kind === kind);
+    const provider = providers.find((item) => item.kind === kind);
     if (provider && !provider.available) settings[key] = false;
   }
-  const active = PROVIDERS.find((item) => item.kind === settings.active_provider);
+  const active = providers.find((item) => item.kind === settings.active_provider);
   if (!active?.available) settings.active_provider = 'dramachi';
   return settings;
 }
@@ -286,7 +296,7 @@ app.get('/api/providers', async (c) => {
       dramachi: 'dramachi_enabled', bdix_circleftp: 'bdix_circleftp_enabled',
       bdix_dhakaflix: 'bdix_dhakaflix_enabled', addons: 'addons_enabled',
     };
-    return c.json(PROVIDERS.map((provider) => {
+    return c.json(providersFor(c.env).map((provider) => {
       const key = enabledKey[provider.kind];
       return { ...provider, enabled: provider.available && key ? settings[key] === true : false };
     }));
@@ -303,7 +313,7 @@ app.post('/api/providers/enabled', async (c) => {
     };
     const key = typeof body.kind === 'string' ? enabledKey[body.kind] : undefined;
     if (!key || typeof body.enabled !== 'boolean') return jsonError(400, 'bad_request', 'kind must name a supported provider and enabled must be boolean.');
-    const provider = PROVIDERS.find((item) => item.kind === body.kind);
+    const provider = providersFor(c.env).find((item) => item.kind === body.kind);
     if (body.enabled && provider && !provider.available) {
       return jsonError(400, 'bad_request', 'This provider is not available in the Worker migration yet.');
     }
@@ -339,6 +349,7 @@ app.get('/api/search', async (c) => {
     return jsonError(400, 'bad_request', 'Unknown provider.');
   }
   if (provider !== 'dramachi') return notImplemented(`Search for ${provider}`);
+  if (c.env.DRAMACHI_AUTHORIZED !== 'true') return jsonError(503, 'source_not_authorized', 'Dramachi is disabled until the owner confirms that this source is authorized and sets DRAMACHI_AUTHORIZED=true.');
   if (!query) return c.json([]);
   if (!Number.isSafeInteger(page) || page < 1 || page > 1000) {
     return jsonError(400, 'bad_request', 'page must be a whole number between 1 and 1000.');
@@ -434,6 +445,7 @@ app.get('/api/details', async (c) => {
   const id = (c.req.query('id') ?? '').trim();
   if (!provider || !id) return jsonError(400, 'bad_request', 'provider and id are required.');
   if (provider !== 'dramachi') return notImplemented(`Details for ${provider}`);
+  if (c.env.DRAMACHI_AUTHORIZED !== 'true') return jsonError(503, 'source_not_authorized', 'Dramachi is disabled until the owner confirms that this source is authorized and sets DRAMACHI_AUTHORIZED=true.');
   const [titleId, targetRip] = id.split('::', 2).map((part) => part.trim());
   if (!titleId) return jsonError(400, 'bad_request', 'id must contain a title identifier.');
   try {
@@ -765,7 +777,7 @@ app.put('/api/settings', async (c) => {
     if (typeof merged.active_provider !== 'string' || typeof merged.active_theme !== 'string' ||
         merged.active_theme.length > 64 ||
         !['moviebox', 'fourkhdhub', 'dramachi', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(merged.active_provider) ||
-        !PROVIDERS.some((provider) => provider.kind === merged.active_provider && provider.available)) {
+        !providersFor(c.env).some((provider) => provider.kind === merged.active_provider && provider.available)) {
       return jsonError(400, 'bad_request', 'active_provider or active_theme is invalid.');
     }
     for (const key of ['moviebox_enabled','fourkhdhub_enabled','dramachi_enabled','bdix_circleftp_enabled','bdix_dhakaflix_enabled','streaming_enabled','mature_content_enabled','tv_enabled','addons_enabled','autoplay_next_episode']) {
@@ -777,8 +789,9 @@ app.put('/api/settings', async (c) => {
       bdix_circleftp: 'bdix_circleftp_enabled',
       bdix_dhakaflix: 'bdix_dhakaflix_enabled',
       addons: 'addons_enabled',
+      dramachi: 'dramachi_enabled',
     })) {
-      const provider = PROVIDERS.find((item) => item.kind === kind);
+      const provider = providersFor(c.env).find((item) => item.kind === kind);
       if (provider && !provider.available && merged[key] === true) {
         return jsonError(400, 'bad_request', `Provider ${kind} is not available in the Worker migration yet.`);
       }
