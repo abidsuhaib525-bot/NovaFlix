@@ -285,6 +285,22 @@ describe('NovaFlix Worker API', () => {
   });
 
 
+  it('rejects enabling provider adapters that are not migrated', async () => {
+    const response = await request('/api/providers/enabled', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'moviebox', enabled: true }),
+    }, {
+      NOVAFLIX_KV: {
+        get: async () => null,
+        put: async () => undefined,
+        delete: async () => undefined,
+      },
+    });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'bad_request' });
+  });
+
   it('uses D1 upserts for history and atomic favourite toggles', async () => {
     const statements: Array<{ sql: string; values: unknown[] }> = [];
     const db = {
