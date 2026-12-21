@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local development. Never commit real tokens.
+# MEDIA_WORKER_URL=https://your-media-service.example
+# MEDIA_WORKER_TOKEN=replace-with-a-secret
