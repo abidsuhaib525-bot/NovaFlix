@@ -19,6 +19,8 @@ import type {
   Settings,
   SubtitleOption,
   WatchHistoryItem,
+  TvChannel,
+  TvRefreshSummary,
 } from '@/types';
 
 /* -------------------------------------------------------------------------- */
@@ -240,6 +242,13 @@ export const api = {
   toggleFavorite: (item: Partial<FavoriteItem> & { subject_id: string; provider: string }) =>
     post<{ favorite: boolean }>('/api/favorites', item),
   clearFavorites: () => del<{ ok: true }>('/api/favorites'),
+
+  /* TV ------------------------------------------------------------------- */
+  tvPlaylists: () => get<string[]>('/api/tv/playlists'),
+  addTvPlaylist: (source: string) => post<string[]>('/api/tv/playlists', { source }),
+  removeTvPlaylist: (index: number) => del<string[]>(`/api/tv/playlists/${index}`),
+  tvChannels: (playlist?: string) => get<TvChannel[]>('/api/tv/channels', { playlist }),
+  refreshTv: () => post<TvRefreshSummary>('/api/tv/refresh'),
 
   /* Addons --------------------------------------------------------------- */
   addons: () => get<InstalledAddon[]>('/api/addons'),
