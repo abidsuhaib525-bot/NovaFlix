@@ -221,6 +221,38 @@ describe('NovaFlix Worker API', () => {
     expect(updated.find((item) => item.kind === 'dramachi')?.enabled).toBe(false);
   });
 
+
+  it('uses D1 upserts for history and atomic favourite toggles', async () => {
+    const statements: Array<{ sql: string; values: unknown[] }> = [];
+    const db = {
+      prepare(sql: string) {
+        const statement = {
+          values: [] as unknown[],
+          bind(...values: unknown[]) { this.values = values; return this; },
+          async first<T>() { return { enabled: 1 } as T; },
+          async all<T>() { return { results: [] as T[], success: true }; },
+          async run() { statements.push({ sql, values: this.values }); return { success: true }; },
+        };
+        return statement;
+      },
+    };
+    const history = await app.request('/api/history', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', season: 2, episode: 3, title: 'Example' }),
+    }, { NOVAFLIX_DB: db });
+    expect(history.status).toBe(200);
+    expect(statements[0]?.sql).toContain('ON CONFLICT(collection, item_key) DO UPDATE');
+    expect(statements[0]?.values[0]).toBe(JSON.stringify(['dramachi', 'title-1', 2, 3]));
+
+    const favorite = await app.request('/api/favorites', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', stype: 2 }),
+    }, { NOVAFLIX_DB: db });
+    expect(favorite.status).toBe(200);
+    await expect(favorite.json()).resolves.toEqual({ favorite: true });
+    expect(statements).toHaveLength(1);
+  });
+
   it('returns complete default settings and rejects invalid setting types', async () => {
     const env = { NOVAFLIX_KV: {
       get: async () => null,
