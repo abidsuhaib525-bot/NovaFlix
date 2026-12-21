@@ -1046,9 +1046,9 @@ function resolveTvManifestReference(baseUrl: URL, reference: string): URL {
   return resolved;
 }
 
-function rewriteTvManifest(source: string, baseUrl: URL, env: Env, proxyOrigin: string): string | null {
+function rewriteTvManifest(source: string, baseUrl: URL, env: Env, proxyOrigin: string, sessionToken: string, sessionSource: string): string | null {
   const output: string[] = [];
-  const proxyUrl = (url: URL) => new URL('/api/tv/stream?url=' + encodeURIComponent(url.toString()), proxyOrigin).toString();
+  const proxyUrl = (url: URL) => new URL('/api/tv/stream?url=' + encodeURIComponent(url.toString()) + '&session=' + encodeURIComponent(sessionToken), proxyOrigin).toString();
   for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) { output.push(''); continue; }
@@ -1057,7 +1057,7 @@ function rewriteTvManifest(source: string, baseUrl: URL, env: Env, proxyOrigin: 
       const rewritten = line.replace(/URI="([^"]+)"/gi, (_match, reference: string) => {
         try {
           const resolved = resolveTvManifestReference(baseUrl, reference);
-          if (!isApprovedTvStreamUrl(resolved.toString(), env)) { rejected = true; return ''; }
+          if (!isApprovedTvStreamUrl(resolved.toString(), env) || !isWithinTvSessionScope(resolved.toString(), sessionSource)) { rejected = true; return ''; }
           return 'URI="' + proxyUrl(resolved) + '"';
         } catch { rejected = true; return ''; }
       });
@@ -1067,7 +1067,7 @@ function rewriteTvManifest(source: string, baseUrl: URL, env: Env, proxyOrigin: 
     }
     try {
       const resolved = resolveTvManifestReference(baseUrl, line);
-      if (!isApprovedTvStreamUrl(resolved.toString(), env)) return null;
+      if (!isApprovedTvStreamUrl(resolved.toString(), env) || !isWithinTvSessionScope(resolved.toString(), sessionSource)) return null;
       output.push(proxyUrl(resolved));
     } catch { return null; }
   }
@@ -1076,9 +1076,11 @@ function rewriteTvManifest(source: string, baseUrl: URL, env: Env, proxyOrigin: 
 
 app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
   const raw = (c.req.query('url') || '').trim();
+  const sessionToken = (c.req.query('session') || '').trim();
   if (!raw || raw.length > 4096) return jsonError(400, 'bad_request', 'A valid TV stream URL is required.');
-  if (!(c.env.TV_STREAM_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure TV_STREAM_ALLOWED_HOSTS before proxying TV streams.');
-  if (!isApprovedTvStreamUrl(raw, c.env)) return jsonError(403, 'forbidden', 'TV stream host is not approved.');
+  if (!(c.env.TV_STREAM_ALLOWED_HOSTS || '').trim() || !(c.env.TV_SESSION_SECRET || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure TV_STREAM_ALLOWED_HOSTS and TV_SESSION_SECRET before proxying TV streams.');
+  const session = await verifyTvSessionToken(sessionToken, c.env);
+  if (!session || !isApprovedTvStreamUrl(raw, c.env) || !isWithinTvSessionScope(raw, session.source)) return jsonError(403, 'forbidden', 'A valid channel playback session is required for this stream URL.');
   const range = c.req.header('range');
   if (range && (range.length > 128 || !/^bytes=\d*-\d*$/.test(range.trim()))) {
     return jsonError(400, 'bad_request', 'Only a single valid byte range is supported.');
@@ -1103,7 +1105,7 @@ app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
       if (declaredSize > MAX_TV_MANIFEST_BYTES) return jsonError(502, 'upstream', 'TV manifest exceeds the size limit.');
       const bytes = await readBoundedBody(upstream, MAX_TV_MANIFEST_BYTES);
       if (!bytes) return jsonError(502, 'upstream', 'TV manifest is empty or exceeds the size limit.');
-      const rewritten = rewriteTvManifest(new TextDecoder().decode(bytes), new URL(raw), c.env, new URL(c.req.url).origin);
+      const rewritten = rewriteTvManifest(new TextDecoder().decode(bytes), new URL(raw), c.env, new URL(c.req.url).origin, sessionToken, session.source);
       if (rewritten === null) return jsonError(502, 'upstream', 'TV manifest references a host outside the approved stream allowlist.');
       return new Response(rewritten, { status: 200, headers: {
         'content-type': 'application/vnd.apple.mpegurl; charset=utf-8',
