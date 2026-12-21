@@ -14,8 +14,8 @@ const testEnv = () => {
 };
 const request = (input: RequestInfo | URL, init?: RequestInit, env?: object) => app.request(input, init, { ...testEnv(), ...env });
 const TV_SESSION_SECRET = 'test-tv-session-secret-with-at-least-32-characters';
-async function makeTvSessionToken(source: string): Promise<string> {
-  const payload = btoa(Array.from(new TextEncoder().encode(JSON.stringify({ source, exp: Math.floor(Date.now() / 1000) + 1800 })), (byte) => String.fromCharCode(byte)).join(''))
+async function makeTvSessionToken(source: string, exp = Math.floor(Date.now() / 1000) + 1800): Promise<string> {
+  const payload = btoa(Array.from(new TextEncoder().encode(JSON.stringify({ source, exp })), (byte) => String.fromCharCode(byte)).join(''))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(TV_SESSION_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
@@ -811,6 +811,27 @@ describe('NovaFlix Worker API', () => {
     });
     expect(manifest.status).toBe(502);
     await expect(manifest.json()).resolves.toMatchObject({ kind: 'upstream' });
+  });
+
+  it('rejects missing, tampered, and expired TV playback tokens', async () => {
+    const source = 'https://streams.example.org/live/segment.ts';
+    const valid = await makeTvSessionToken(source);
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const missing = await request('/api/tv/stream?url=' + encodeURIComponent(source), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
+    });
+    expect(missing.status).toBe(403);
+    const tampered = await request('/api/tv/stream?url=' + encodeURIComponent(source) + '&session=' + encodeURIComponent(valid.slice(0, -1) + (valid.endsWith('a') ? 'b' : 'a')), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
+    });
+    expect(tampered.status).toBe(403);
+    const expiredToken = await makeTvSessionToken(source, Math.floor(Date.now() / 1000) - 1);
+    const expired = await request('/api/tv/stream?url=' + encodeURIComponent(source) + '&session=' + encodeURIComponent(expiredToken), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
+    });
+    expect(expired.status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it('rejects malformed and multi-range TV proxy requests', async () => {
