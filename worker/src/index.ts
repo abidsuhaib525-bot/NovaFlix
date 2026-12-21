@@ -912,7 +912,7 @@ function parseM3uPlaylist(source: string): Array<{ id: string; tvg_id: string | 
       if (!['http:', 'https:'].includes(stream.protocol) || stream.username || stream.password) { pending = null; continue; }
       const streamUrl = stream.toString();
       const classification = [pending.tvg_id || '', pending.name, pending.group].join(' ');
-      if (/(?:^|[^a-z0-9])(?:adult|xxx|porn(?:o)?|erotic|hentai|18\\+|sex)(?:$|[^a-z0-9])/i.test(classification)) {
+      if (/(?:^|[^a-z0-9])(?:adult|xxx|porn(?:o)?|erotic|hentai|18\+|sex)(?:$|[^a-z0-9])/i.test(classification)) {
         pending = null;
         continue;
       }
