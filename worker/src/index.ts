@@ -301,18 +301,18 @@ interface DramachiEpisode {
   f_title?: string; fid?: string; disk?: string; quality?: string | null; size?: string | null;
 }
 function seasonNumber(name: string): number {
-  const match = /^season\\s*(\\d+)/i.exec(name.trim());
+  const match = /^season\s*(\d+)/i.exec(name.trim());
   return match ? Number(match[1]) : 1;
 }
 function episodeNumber(name: string, fallback: number): number {
-  const cleaned = name.replace(/\\s+(720p|1080p|540p|480p|360p|DUB|hi DUB|ENG Subbed Full)$/i, '').trim();
-  const match = /(?:EPISODE|EP\\.?|E)\\s*[-._ ]?(\\d+)/i.exec(cleaned);
+  const cleaned = name.replace(/\s+(720p|1080p|540p|480p|360p|DUB|hi DUB|ENG Subbed Full)$/i, '').trim();
+  const match = /(?:EPISODE|EP\\.?|E)\s*[-._ ]?(\d+)/i.exec(cleaned);
   if (match) return Number(match[1]);
-  const trailing = /(\\d+)\\s*$/.exec(cleaned);
+  const trailing = /(\d+)\s*$/.exec(cleaned);
   return trailing ? Number(trailing[1]) : fallback;
 }
 function cleanEpisodeTitle(name: string): string {
-  return name.trim().replace(/\\s+(720p|1080p|540p|480p|360p|DUB|hi DUB|ENG Subbed Full)$/i, '').trim();
+  return name.trim().replace(/\s+(720p|1080p|540p|480p|360p|DUB|hi DUB|ENG Subbed Full)$/i, '').trim();
 }
 async function dramachiJson(url: URL): Promise<unknown> {
   const response = await fetch(url.toString(), { signal: AbortSignal.timeout(12000) });
