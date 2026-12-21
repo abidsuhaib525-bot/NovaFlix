@@ -73,16 +73,23 @@ A security review found that a TV stream proxy protected only by a host allowlis
 
 The newest TV session-token implementation initially failed Worker TypeScript checking because WebCrypto's `verify()` signature required an `ArrayBuffer`-compatible signature buffer. A helper now copies the decoded signature into a fresh `ArrayBuffer`.
 
-The latest observed CI run at the time this file was written was queued:
+The run for commit `be0389800dd26878b9bcf57570f135ba372ace05` completed with a test failure in the new channel-token integration test. The assertion expected raw binary segment bytes, but the fixture URL ended in `.m3u8`, so the Worker correctly treated the response as an HLS manifest. The fixture was corrected to use a `.ts` segment URL.
 
-- Run ID: `50882727217`
-- Commit: `be0389800dd26878b9bcf57570f135ba372ace05`
-- Workflow: Cloudflare Worker CI
-- Status: queued; no final conclusion available yet.
+After that correction:
+- Run ID: `50882977223`
+- Commit: `74890dc62495efb520dcb7a4df0a1f05ac5489e2`
+- Status at last check: in progress.
 
-The immediately preceding run for commit `d4104c7b296fe6ca2858167b4caec62dfd8f84c4` completed with failure, but that failure was from the earlier typecheck before the latest test expectation update. It is not evidence that the newest commit passed. Re-check the latest workflow run before treating this work as validated.
+A further test was then added to ensure same-host HLS references outside the signed channel directory are rejected:
+- Run ID: `50883013693`
+- Commit: `074c25c8b79b875e3d11dcb8c0f411e0ba9d80ff`
+- Status at last check: queued.
 
-CI URL: https://github.com/abidsuhaib525-bot/NovaFlix/actions/runs/50882727217
+Neither run had a final result at the last check. Do not treat this work as validated until the latest run passes.
+
+CI run links:
+- https://github.com/abidsuhaib525-bot/NovaFlix/actions/runs/50882977223
+- https://github.com/abidsuhaib525-bot/NovaFlix/actions/runs/50883013693
 
 ## 4. Migration checklist snapshot
 
