@@ -17,7 +17,7 @@ import {
   useSettings,
 } from '@/hooks/useCatalog';
 import { api } from '@/lib/api';
-import type { ProviderKind, Settings } from '@/types';
+import type { ProviderKind, Settings, TvChannel } from '@/types';
 import { notifyError, useUiStore } from '@/store/ui';
 
 export function SettingsPage() {
@@ -321,6 +321,8 @@ function TvPlaylistSection() {
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<number | null>(null);
+  const [channels, setChannels] = useState<TvChannel[]>([]);
+  const [loadingChannels, setLoadingChannels] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -355,6 +357,15 @@ function TvPlaylistSection() {
     finally { setRemoving(null); }
   };
 
+  const previewChannels = async () => {
+    if (loadingChannels) return;
+    setLoadingChannels(true);
+    try {
+      setChannels(await api.tvChannels());
+    } catch (error) { notifyError(error); }
+    finally { setLoadingChannels(false); }
+  };
+
   return (
     <section className="min-w-0">
       <SectionHeading id="heading-tv-playlists" title="TV playlists" subtitle="Manage owner-approved M3U playlist sources." />
@@ -373,6 +384,18 @@ function TvPlaylistSection() {
         </button>
       </form>
       <p className="mt-2 text-[11.5px] text-fg-subtle">Only add playlists you own or are licensed to use. Channel listing requires exact TV_ALLOWED_HOSTS and TV_STREAM_ALLOWED_HOSTS settings. TV playback is not migrated yet.</p>
+      <button type="button" onClick={() => void previewChannels()} disabled={loadingChannels || playlists.length === 0} className="mt-3 inline-flex items-center gap-2 rounded-full border border-border-default px-3.5 py-2 text-[12px] font-medium text-fg-muted transition hover:border-accent hover:text-accent disabled:opacity-40">
+        {loadingChannels ? <Spinner className="size-3" /> : null}
+        Preview approved channels
+      </button>
+      {channels.length > 0 && <div className="mt-3 rounded-card border border-border-subtle bg-bg-surface p-3">
+        <p className="mb-2 text-[11.5px] font-semibold text-fg-muted">{channels.length} approved channels found</p>
+        <ul className="space-y-1.5">{channels.slice(0, 8).map((channel) => <li key={channel.id} className="flex items-center justify-between gap-3 text-[12px]">
+          <span className="min-w-0 truncate text-fg-default">{channel.name}</span>
+          <span className="shrink-0 text-fg-subtle">{channel.group || 'Other'}</span>
+        </li>)}</ul>
+        {channels.length > 8 && <p className="mt-2 text-[11px] text-fg-subtle">Showing 8 of {channels.length}.</p>}
+      </div>}
       <div className="mt-3 space-y-2">
         {loading ? <div className="skeleton h-12 rounded-card" /> : playlists.length === 0 ? (
           <p className="rounded-card border border-border-subtle px-4 py-3 text-[12px] text-fg-subtle">No TV playlists configured.</p>
