@@ -36,7 +36,7 @@ interface Env {
 type Variables = { requestId: string };
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-const jsonError = (status: 400 | 404 | 500 | 501 | 502 | 503, kind: string, error: string) =>
+const jsonError = (status: 400 | 401 | 404 | 500 | 501 | 502 | 503, kind: string, error: string) =>
   new Response(JSON.stringify({ error, kind }), {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
