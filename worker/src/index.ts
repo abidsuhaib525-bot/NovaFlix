@@ -443,7 +443,7 @@ app.get('/api/poster', async (c) => {
       headers: { Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif' },
     });
     if (!upstream.ok || upstream.status >= 300) return jsonError(502, 'upstream', 'Poster source is unavailable.');
-    const contentType = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const contentType = (upstream.headers.get('content-type') || '').split(';').shift()?.trim().toLowerCase() || '';
     if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'].includes(contentType)) {
       return jsonError(502, 'upstream', 'Poster source did not return a supported image.');
     }
