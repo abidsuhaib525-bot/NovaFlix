@@ -659,6 +659,41 @@ describe('NovaFlix Worker API', () => {
     expect(String(upstream.mock.calls[0]?.[0])).toBe('https://lists.example.org/owned.m3u');
   });
 
+  it('issues short-lived playback tokens only for filtered TV channels', async () => {
+    const values = new Map<string, string>([
+      ['tv:v1', JSON.stringify({ playlists: ['https://lists.example.org/owned.m3u'] })],
+    ]);
+    const streamUrl = 'https://streams.example.org/live/news.m3u8';
+    const upstream = vi.fn()
+      .mockResolvedValueOnce(new Response('#EXTM3U\n#EXTINF:-1 group-title="News",Local News\n' + streamUrl + '\\n', {
+        status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+      }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), {
+        status: 200, headers: { 'content-type': 'video/mp2t', 'content-length': '3' },
+      }));
+    vi.stubGlobal('fetch', upstream);
+    const env = {
+      TV_ALLOWED_HOSTS: 'lists.example.org',
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+      TV_SESSION_SECRET,
+      NOVAFLIX_KV: {
+        get: async (key: string) => values.get(key) ?? null,
+        put: async () => undefined,
+        delete: async () => undefined,
+      },
+    };
+    const channelsResponse = await request('/api/tv/channels', {}, env);
+    expect(channelsResponse.status).toBe(200);
+    const channels = await channelsResponse.json() as Array<{ stream_url: string; playback_token: string | null }>;
+    expect(channels).toHaveLength(1);
+    expect(channels[0]?.playback_token).toBeTruthy();
+    const streamPath = '/api/tv/stream?url=' + encodeURIComponent(streamUrl) + '&session=' + encodeURIComponent(channels[0]!.playback_token!);
+    const streamResponse = await request(streamPath, {}, env);
+    expect(streamResponse.status).toBe(200);
+    expect(Array.from(new Uint8Array(await streamResponse.arrayBuffer()))).toEqual([1, 2, 3]);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
   it('does not fetch TV playlists when TV is disabled in settings', async () => {
     const values = new Map<string, string>([
       ['tv:v1', JSON.stringify({ playlists: ['https://lists.example.org/owned.m3u'] })],
