@@ -67,6 +67,12 @@ describe('Cloudflare Access JWT verification', () => {
     await expect(verifyCloudflareAccessJwt(tampered, issuer, audience, fetcher)).rejects.toThrow();
   });
 
+  it('rejects an insecure issuer before fetching signing keys', async () => {
+    const fetcher = vi.fn();
+    await expect(verifyCloudflareAccessJwt('a.b.c', 'http://example.cloudflareaccess.com', audience, fetcher)).rejects.toThrow('trusted HTTPS URL');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('rejects malformed tokens before fetching signing keys', async () => {
     const fetcher = vi.fn();
     await expect(verifyCloudflareAccessJwt('not-a-jwt', issuer, audience, fetcher)).rejects.toThrow();
