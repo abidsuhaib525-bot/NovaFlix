@@ -242,6 +242,7 @@ export interface TvChannel {
   country: string | null;
   stream_url: string;
   url: string;
+  playback_token: string | null;
 }
 
 export interface TvRefreshSummary {
