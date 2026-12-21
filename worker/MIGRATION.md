@@ -16,6 +16,7 @@ The Worker currently provides:
 - D1-backed history, favourites, and settings endpoints, with KV retained only as a temporary compatibility fallback.
 - Request validation for history/favourite identities, episode numbers, favourite media types, timestamps, and settings fields; malformed JSON is reported as HTTP 400.
 - Dramachi search through its JSON API, with pagination validation, normalized catalog items, and upstream error handling.
+- Provider capability reporting now marks only implemented provider functionality as available; MovieBox, 4KHDHub, and addons remain unavailable until their adapters are ported.
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
 
@@ -64,7 +65,7 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 - `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
 - `MEDIA_WORKER_TOKEN`: secret used to authenticate to that service.
 
-D1 is the preferred backend. History upserts use a composite identity and favourite toggles use one atomic SQL upsert, avoiding the lost-update behaviour of KV read/modify/write. The KV fallback remains for compatibility and is not suitable for concurrent production writes. The current schema does not yet implement per-user authentication or tenant isolation; add that before exposing shared accounts.
+D1 is the preferred backend. History upserts use a composite identity and favourite toggles use one atomic SQL upsert, avoiding the lost-update behaviour of KV read/modify/write. The KV fallback remains for compatibility and is not suitable for concurrent production writes. The original Rust application has no account system and uses local single-user storage. The Worker must not imply multi-user support. Before public exposure, first put a verified Cloudflare Access identity gate in front of the single-owner app. Multi-user accounts require a separately designed identity model, a user_id column/key on every persisted record, ownership-scoped queries, and a data migration; do not treat an email header or an unverified Access header as authentication.
 
 ## Feature-port checklist
 
@@ -91,6 +92,8 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       types; do not treat the current scaffold tests as feature-parity tests.
 - [ ] Run the Worker locally, run typecheck/tests, build the SPA, and validate
       browser playback and downloads against real provider responses.
+- [ ] Add a verified Cloudflare Access JWT gate for the single-owner Worker before any public exposure; fail closed when issuer/audience configuration is missing.
+- [ ] If multi-user accounts are required, design account lifecycle and user_id ownership across D1/KV before implementing tenant-scoped reads/writes; the original Rust app has no such contract.
 - [ ] Configure production bindings, secrets, custom domain, and deployment. This requires the owner's Cloudflare account and database/service resources; no credentials should be committed.
 - [ ] Keep Docker/Rust deployment available as rollback until parity is signed off.
 
