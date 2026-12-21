@@ -733,4 +733,28 @@ describe('NovaFlix Worker API', () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
+
+  it('rejects redirects from approved TV stream hosts instead of following them', async () => {
+    const upstream = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => new Response(null, {
+      status: 302, headers: { location: 'https://evil.example.org/segment.ts' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/segment.ts'), {}, {
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
+    });
+    expect(response.status).toBe(502);
+    expect((upstream.mock.calls[0]?.[1] as RequestInit).redirect).toBe('manual');
+  });
+
+  it('rejects range requests for HLS manifests before rewriting partial content', async () => {
+    const upstream = vi.fn(async (_input: RequestInfo | URL) => new Response('#EXTM3U\n', {
+      status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await request('/api/tv/stream?url=' + encodeURIComponent('https://streams.example.org/live/master.m3u8'), {
+      headers: { range: 'bytes=0-10' },
+    }, { TV_STREAM_ALLOWED_HOSTS: 'streams.example.org' });
+    expect(response.status).toBe(400);
+  });
+
 });
