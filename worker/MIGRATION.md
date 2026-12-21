@@ -11,7 +11,7 @@ The Worker currently provides:
 - Hono + TypeScript entrypoint using the Cloudflare Workers runtime.
 - API CORS and JSON error responses matching the existing
   `{ "error": string, "kind": string }` contract.
-- Health endpoint with binding diagnostics (public for uptime checks).\n- Verified Cloudflare Access JWT middleware on all other `/api/*` routes. It validates RS256 signatures against the Access JWKS endpoint, then checks issuer, audience, expiration, not-before, and issue-time claims. Missing configuration fails closed with HTTP 503; missing or invalid assertions return HTTP 401.
+- Health endpoint with binding diagnostics (public for uptime checks).\n- Verified Cloudflare Access JWT middleware on all other `/api/*` routes. It validates RS256 signatures against the Access JWKS endpoint, then checks issuer, audience, expiration, not-before, and issue-time claims. It also checks the verified JWT email against `CF_ACCESS_ALLOWED_EMAILS`. Missing configuration fails closed with HTTP 503; missing or invalid assertions return HTTP 401, and non-allowlisted identities return HTTP 403.
 - SPA asset fallback through the Workers static-assets binding.
 - D1-backed history, favourites, and settings endpoints, with KV retained only as a temporary compatibility fallback.
 - Request validation for history/favourite identities, episode numbers, favourite media types, timestamps, and settings fields; malformed JSON is reported as HTTP 400.
@@ -64,6 +64,8 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 - `NOVAFLIX_KV`: optional temporary compatibility fallback; do not rely on it for concurrent production writes.
 - `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
 - `MEDIA_WORKER_TOKEN`: secret used to authenticate to that service.
+- `CF_ACCESS_ISSUER` and `CF_ACCESS_AUD`: Cloudflare Access issuer and application audience.
+- `CF_ACCESS_ALLOWED_EMAILS`: comma-separated owner email allowlist. Protected API requests fail closed if it is missing.
 
 D1 is the preferred backend. History upserts use a composite identity and favourite toggles use one atomic SQL upsert, avoiding the lost-update behaviour of KV read/modify/write. The KV fallback remains for compatibility and is not suitable for concurrent production writes. The original Rust application has no account system and uses local single-user storage. The Worker must not imply multi-user support. Before public exposure, first put a verified Cloudflare Access identity gate in front of the single-owner app. Multi-user accounts require a separately designed identity model, a user_id column/key on every persisted record, ownership-scoped queries, and a data migration; do not treat an email header or an unverified Access header as authentication.
 
