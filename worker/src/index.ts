@@ -349,8 +349,8 @@ app.get('/api/search', async (c) => {
     return jsonError(400, 'bad_request', 'Unknown provider.');
   }
   if (provider !== 'dramachi') return notImplemented(`Search for ${provider}`);
-  if (c.env.DRAMACHI_AUTHORIZED !== 'true') return jsonError(503, 'source_not_authorized', 'Dramachi is disabled until the owner confirms that this source is authorized and sets DRAMACHI_AUTHORIZED=true.');
   if (!query) return c.json([]);
+  if (c.env.DRAMACHI_AUTHORIZED !== 'true') return jsonError(503, 'source_not_authorized', 'Dramachi is disabled until the owner confirms that this source is authorized and sets DRAMACHI_AUTHORIZED=true.');
   if (!Number.isSafeInteger(page) || page < 1 || page > 1000) {
     return jsonError(400, 'bad_request', 'page must be a whole number between 1 and 1000.');
   }
