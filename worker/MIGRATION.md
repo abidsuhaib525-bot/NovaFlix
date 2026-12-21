@@ -115,8 +115,8 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Add Worker route tests for D1 history upserts/favourite toggles and invalid library payloads.
 - [ ] Add contract tests against the existing Rust API fixtures and frontend
       types; do not treat the current scaffold tests as feature-parity tests.
-- [ ] Run the Worker locally, run typecheck/tests, build the SPA, and validate
-      browser playback and downloads against real provider responses.
+- [x] Run Worker TypeScript checks and tests plus frontend typecheck/build/tests in GitHub Actions CI.
+- [ ] Run the Worker locally and validate browser behavior against owner-approved real source responses, including playback and downloads once those services exist.
 - [x] Add a verified Cloudflare Access JWT gate for the single-owner Worker; fail closed when issuer/audience/owner allowlist configuration is missing.
 - [ ] Configure a Cloudflare Access application and owner-only allow policy, then supply its issuer and audience in Worker secrets/vars before exposure. The Worker verifies the JWT; the Access policy must still restrict who Cloudflare admits.
 - [ ] If multi-user accounts are required, design account lifecycle and user_id ownership across D1/KV before implementing tenant-scoped reads/writes; the original Rust app has no such contract.
