@@ -9,8 +9,18 @@ interface KVNamespaceLike {
   delete(key: string): Promise<void>;
 }
 
+interface D1Result<T> { results: T[]; success: boolean; }
+interface D1Statement {
+  bind(...values: unknown[]): D1Statement;
+  first<T>(): Promise<T | null>;
+  all<T>(): Promise<D1Result<T>>;
+  run(): Promise<unknown>;
+}
+interface D1DatabaseLike { prepare(query: string): D1Statement; }
+
 interface Env {
   ASSETS?: { fetch(request: Request): Promise<Response> };
+  NOVAFLIX_DB?: D1DatabaseLike;
   NOVAFLIX_KV?: KVNamespaceLike;
   MEDIA_WORKER_URL?: string;
   MEDIA_WORKER_TOKEN?: string;
@@ -30,6 +40,60 @@ const ack = () => ({ ok: true as const });
 function requireStore(env: Env): KVNamespaceLike {
   if (!env.NOVAFLIX_KV) throw new Error('NOVAFLIX_KV binding is not configured');
   return env.NOVAFLIX_KV;
+}
+
+function requireDatabase(env: Env): D1DatabaseLike {
+  if (!env.NOVAFLIX_DB) throw new Error('NOVAFLIX_DB binding is not configured');
+  return env.NOVAFLIX_DB;
+}
+
+async function listD1<T>(db: D1DatabaseLike, collection: string): Promise<T[]> {
+  const result = await db.prepare(
+    'SELECT payload_json FROM library_items WHERE collection = ? AND enabled = 1 ORDER BY sort_time DESC'
+  ).bind(collection).all<{ payload_json: string }>();
+  return result.results.map((row) => JSON.parse(row.payload_json) as T);
+}
+
+async function upsertD1History(db: D1DatabaseLike, row: Record<string, unknown>): Promise<void> {
+  const provider = String(row.provider ?? '');
+  const subjectId = String(row.subject_id ?? '');
+  const season = Number(row.season ?? 0);
+  const episode = Number(row.episode ?? 0);
+  const key = [provider, subjectId, season, episode].join(':');
+  const timestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
+  await db.prepare(`INSERT INTO library_items
+    (collection, item_key, provider, subject_id, sort_time, enabled, payload_json)
+    VALUES ('history', ?, ?, ?, ?, 1, ?)
+    ON CONFLICT(collection, item_key) DO UPDATE SET
+      provider = excluded.provider, subject_id = excluded.subject_id,
+      sort_time = excluded.sort_time, enabled = 1, payload_json = excluded.payload_json`)
+    .bind(key, provider, subjectId, timestamp, JSON.stringify(row)).run();
+}
+
+async function toggleD1Favorite(db: D1DatabaseLike, row: Record<string, unknown>): Promise<boolean> {
+  const provider = String(row.provider);
+  const subjectId = String(row.subject_id);
+  const key = [provider, subjectId, Number(row.stype ?? 1)].join(':');
+  const result = await db.prepare(`INSERT INTO library_items
+    (collection, item_key, provider, subject_id, sort_time, enabled, payload_json)
+    VALUES ('favorites', ?, ?, ?, ?, 1, ?)
+    ON CONFLICT(collection, item_key) DO UPDATE SET
+      enabled = 1 - library_items.enabled,
+      sort_time = excluded.sort_time,
+      payload_json = excluded.payload_json
+    RETURNING enabled`)
+    .bind(key, provider, subjectId, Number(row.added_at ?? Math.floor(Date.now() / 1000)), JSON.stringify(row))
+    .first<{ enabled: number }>();
+  if (!result) throw new Error('D1 did not return the favourite toggle result');
+  return result.enabled === 1;
+}
+
+async function clearD1Collection(db: D1DatabaseLike, collection: string): Promise<void> {
+  await db.prepare('DELETE FROM library_items WHERE collection = ?').bind(collection).run();
+}
+
+function storageConfigured(env: Env): boolean {
+  return Boolean(env.NOVAFLIX_DB || env.NOVAFLIX_KV);
 }
 
 async function readArray<T>(kv: KVNamespaceLike, key: string): Promise<T[]> {
@@ -71,7 +135,8 @@ app.use('*', async (c, next) => {
 app.get('/api/health', (c) => c.json({
   status: 'ok',
   runtime: 'cloudflare-workers',
-  storage_configured: Boolean(c.env.NOVAFLIX_KV),
+  storage_configured: storageConfigured(c.env),
+  storage_backend: c.env.NOVAFLIX_DB ? 'd1' : c.env.NOVAFLIX_KV ? 'kv-compatibility' : 'unconfigured',
   media_worker_configured: Boolean(c.env.MEDIA_WORKER_URL && c.env.MEDIA_WORKER_TOKEN),
 }));
 
@@ -93,49 +158,98 @@ app.get('/api/streams', () => notImplemented('Stream resolution'));
 app.get('/api/streams/resolutions', () => notImplemented('Resolution discovery'));
 app.get('/api/subtitles', () => notImplemented('Subtitle discovery'));
 
-// History and favourites use KV-backed JSON documents. KV is eventually
-// consistent and these read/modify/write operations are not transactional;
-// use Durable Objects or D1 before enabling high-concurrency multi-user writes.
+// D1 is the preferred persistence backend. KV remains as a temporary
+// compatibility fallback for early local tests; its read/modify/write paths
+// are not transactional and must not be used for concurrent production writes.
 app.get('/api/history', async (c) => {
-  try { return c.json(await readArray(requireStore(c.env), 'history:v1')); }
-  catch { return storeUnavailable(); }
+  try {
+    if (c.env.NOVAFLIX_DB) return c.json(await listD1(c.env.NOVAFLIX_DB, 'history'));
+    return c.json(await readArray(requireStore(c.env), 'history:v1'));
+  } catch { return storeUnavailable(); }
 });
 
 app.post('/api/history', async (c) => {
   try {
     const item: unknown = await c.req.json();
     if (!item || typeof item !== 'object') return jsonError(400, 'bad_request', 'History item must be a JSON object.');
-    const kv = requireStore(c.env);
-    const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
     const row = item as Record<string, unknown>;
-    const identity = (x: Record<string, unknown>) => `${x.provider ?? ''}:${x.subject_id ?? x.id ?? ''}`;
-    const next = [row, ...rows.filter((x) => identity(x) !== identity(row))];
-    await writeArray(kv, 'history:v1', next);
+    if (typeof row.provider !== 'string' || typeof row.subject_id !== 'string' || !row.provider || !row.subject_id) {
+      return jsonError(400, 'bad_request', 'provider and subject_id are required.');
+    }
+    if (c.env.NOVAFLIX_DB) await upsertD1History(c.env.NOVAFLIX_DB, row);
+    else {
+      const kv = requireStore(c.env);
+      const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
+      const identity = (x: Record<string, unknown>) => `${x.provider ?? ''}:${x.subject_id ?? ''}:${x.season ?? 0}:${x.episode ?? 0}`;
+      await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => identity(x) !== identity(row))]);
+    }
     return c.json(ack());
   } catch { return storeUnavailable(); }
 });
 
-app.post('/api/history/progress', () => notImplemented('Watch-progress reconciliation'));
-app.post('/api/history/mark-watched', () => notImplemented('Mark-watched operation'));
+async function saveProgress(c: Parameters<Parameters<typeof app.post>[1]>[0], completed = false) {
+  try {
+    const body = await c.req.json<Record<string, unknown>>();
+    if (typeof body.provider !== 'string' || !body.provider.trim() ||
+        typeof body.subject_id !== 'string' || !body.subject_id.trim()) {
+      return jsonError(400, 'bad_request', 'provider and subject_id are required.');
+    }
+    const position = Number(body.position ?? 0);
+    const duration = body.duration == null ? null : Number(body.duration);
+    if (!Number.isFinite(position) || position < 0 || (duration !== null && (!Number.isFinite(duration) || duration < 0))) {
+      return jsonError(400, 'bad_request', 'position and duration must be non-negative numbers.');
+    }
+    const season = Number(body.season ?? 0);
+    const episode = Number(body.episode ?? 0);
+    const row = {
+      provider: body.provider, subject_id: body.subject_id, title: String(body.title ?? ''),
+      season, episode, timestamp: Math.floor(Date.now() / 1000),
+      duration_seconds: duration === null ? null : Math.floor(duration),
+      progress_seconds: completed ? (duration === null ? 0 : Math.floor(duration)) : Math.floor(position),
+      completed: completed || body.completed === true,
+      cover_url: body.cover_url ?? null, release_year: String(body.release_year ?? ''),
+      stype: Number(body.stype ?? (season > 0 || episode > 0 ? 2 : 1)),
+      stream_filename: body.stream_filename ?? null,
+    };
+    if (c.env.NOVAFLIX_DB) await upsertD1History(c.env.NOVAFLIX_DB, row);
+    else {
+      const kv = requireStore(c.env);
+      const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
+      const key = (x: Record<string, unknown>) => [x.provider, x.subject_id, x.season ?? 0, x.episode ?? 0].join(':');
+      await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => key(x) !== key(row))]);
+    }
+    return c.json(ack());
+  } catch { return storeUnavailable(); }
+}
+app.post('/api/history/progress', (c) => saveProgress(c));
+app.post('/api/history/mark-watched', (c) => saveProgress(c, true));
 app.delete('/api/history/:provider/:subjectId', async (c) => {
   try {
     const kv = requireStore(c.env);
     const provider = c.req.param('provider');
     const subjectId = c.req.param('subjectId');
-    const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
-    await writeArray(kv, 'history:v1', rows.filter((x) =>
-      !(x.provider === provider && (x.subject_id === subjectId || x.id === subjectId))));
+    if (c.env.NOVAFLIX_DB) {
+      await c.env.NOVAFLIX_DB.prepare("DELETE FROM library_items WHERE collection = 'history' AND provider = ? AND subject_id = ?").bind(provider, subjectId).run();
+    } else {
+      const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
+      await writeArray(kv, 'history:v1', rows.filter((x) => !(x.provider === provider && x.subject_id === subjectId)));
+    }
     return c.json(ack());
   } catch { return storeUnavailable(); }
 });
 app.delete('/api/history', async (c) => {
-  try { await requireStore(c.env).delete('history:v1'); return c.json(ack()); }
-  catch { return storeUnavailable(); }
+  try {
+    if (c.env.NOVAFLIX_DB) await clearD1Collection(c.env.NOVAFLIX_DB, 'history');
+    else await requireStore(c.env).delete('history:v1');
+    return c.json(ack());
+  } catch { return storeUnavailable(); }
 });
 
 app.get('/api/favorites', async (c) => {
-  try { return c.json(await readArray(requireStore(c.env), 'favorites:v1')); }
-  catch { return storeUnavailable(); }
+  try {
+    if (c.env.NOVAFLIX_DB) return c.json(await listD1(c.env.NOVAFLIX_DB, 'favorites'));
+    return c.json(await readArray(requireStore(c.env), 'favorites:v1'));
+  } catch { return storeUnavailable(); }
 });
 app.post('/api/favorites', async (c) => {
   try {
@@ -145,25 +259,34 @@ app.post('/api/favorites', async (c) => {
     if (typeof row.provider !== 'string' || typeof row.subject_id !== 'string' || !row.provider || !row.subject_id) {
       return jsonError(400, 'bad_request', 'provider and subject_id are required.');
     }
+    row.stype = Number(row.stype ?? 1);
+    row.added_at = Number(row.added_at ?? Math.floor(Date.now() / 1000));
+    if (c.env.NOVAFLIX_DB) return c.json({ favorite: await toggleD1Favorite(c.env.NOVAFLIX_DB, row) });
     const kv = requireStore(c.env);
     const rows = await readArray<Record<string, unknown>>(kv, 'favorites:v1');
-    const exists = rows.some((x) => x.provider === row.provider && x.subject_id === row.subject_id);
-    const next = exists
-      ? rows.filter((x) => !(x.provider === row.provider && x.subject_id === row.subject_id))
-      : [row, ...rows];
-    await writeArray(kv, 'favorites:v1', next);
+    const exists = rows.some((x) => x.provider === row.provider && x.subject_id === row.subject_id && Number(x.stype ?? 1) === row.stype);
+    await writeArray(kv, 'favorites:v1', exists
+      ? rows.filter((x) => !(x.provider === row.provider && x.subject_id === row.subject_id && Number(x.stype ?? 1) === row.stype))
+      : [row, ...rows]);
     return c.json({ favorite: !exists });
   } catch { return storeUnavailable(); }
 });
 app.delete('/api/favorites', async (c) => {
-  try { await requireStore(c.env).delete('favorites:v1'); return c.json(ack()); }
-  catch { return storeUnavailable(); }
+  try {
+    if (c.env.NOVAFLIX_DB) await clearD1Collection(c.env.NOVAFLIX_DB, 'favorites');
+    else await requireStore(c.env).delete('favorites:v1');
+    return c.json(ack());
+  } catch { return storeUnavailable(); }
 });
 
 // Settings are persisted as a single document. The UI can migrate before the
 // provider-specific settings schema has been fully ported.
 app.get('/api/settings', async (c) => {
   try {
+    if (c.env.NOVAFLIX_DB) {
+      const row = await c.env.NOVAFLIX_DB.prepare("SELECT payload_json FROM app_settings WHERE setting_key = 'web'").first<{ payload_json: string }>();
+      return c.json(row ? JSON.parse(row.payload_json) : {});
+    }
     const raw = await requireStore(c.env).get('settings:v1');
     return c.json(raw ? JSON.parse(raw) : {});
   } catch { return storeUnavailable(); }
@@ -174,7 +297,12 @@ app.put('/api/settings', async (c) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return jsonError(400, 'bad_request', 'Settings must be a JSON object.');
     }
-    await requireStore(c.env).put('settings:v1', JSON.stringify(value));
+    if (c.env.NOVAFLIX_DB) {
+      await c.env.NOVAFLIX_DB.prepare(`INSERT INTO app_settings (setting_key, payload_json) VALUES ('web', ?)
+        ON CONFLICT(setting_key) DO UPDATE SET payload_json = excluded.payload_json`).bind(JSON.stringify(value)).run();
+    } else {
+      await requireStore(c.env).put('settings:v1', JSON.stringify(value));
+    }
     return c.json(value);
   } catch { return storeUnavailable(); }
 });
