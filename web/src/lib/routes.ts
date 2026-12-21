@@ -66,6 +66,7 @@ export const paths = {
   history: () => '/history',
   downloads: () => '/downloads',
   addons: () => '/addons',
+  tv: () => '/tv',
   settings: () => '/settings',
 } as const;
 
