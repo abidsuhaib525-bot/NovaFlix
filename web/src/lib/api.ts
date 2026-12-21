@@ -248,6 +248,7 @@ export const api = {
   addTvPlaylist: (source: string) => post<string[]>('/api/tv/playlists', { source }),
   removeTvPlaylist: (index: number) => del<string[]>(`/api/tv/playlists/${index}`),
   tvChannels: (playlist?: string) => get<TvChannel[]>('/api/tv/channels', { playlist }),
+  tvStreamUrl: (url: string) => resolveUrl('/api/tv/stream' + qs({ url })),
   refreshTv: () => post<TvRefreshSummary>('/api/tv/refresh'),
 
   /* Addons --------------------------------------------------------------- */
