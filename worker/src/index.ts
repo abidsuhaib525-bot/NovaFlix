@@ -182,10 +182,10 @@ const PROVIDERS = [
 ] as const;
 
 const DEFAULT_SETTINGS = {
-  active_provider: 'moviebox',
+  active_provider: 'dramachi',
   active_theme: '',
-  moviebox_enabled: true,
-  fourkhdhub_enabled: true,
+  moviebox_enabled: false,
+  fourkhdhub_enabled: false,
   dramachi_enabled: true,
   bdix_circleftp_enabled: false,
   bdix_dhakaflix_enabled: false,
@@ -199,12 +199,30 @@ const DEFAULT_SETTINGS = {
 };
 
 async function readSettings(env: Env): Promise<Record<string, unknown>> {
+  let stored: Record<string, unknown> = {};
   if (env.NOVAFLIX_DB) {
     const row = await env.NOVAFLIX_DB.prepare("SELECT payload_json FROM app_settings WHERE setting_key = 'web'").first<{ payload_json: string }>();
-    return row ? { ...DEFAULT_SETTINGS, ...JSON.parse(row.payload_json) } : { ...DEFAULT_SETTINGS };
+    stored = row ? JSON.parse(row.payload_json) as Record<string, unknown> : {};
+  } else {
+    const raw = await requireStore(env).get('settings:v1');
+    stored = raw ? JSON.parse(raw) as Record<string, unknown> : {};
   }
-  const raw = await requireStore(env).get('settings:v1');
-  return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : { ...DEFAULT_SETTINGS };
+  const settings = { ...DEFAULT_SETTINGS, ...stored };
+  // Do not surface stale Rust-era enable flags as usable Worker providers.
+  const unavailableFlags: Record<string, string> = {
+    moviebox: 'moviebox_enabled',
+    fourkhdhub: 'fourkhdhub_enabled',
+    bdix_circleftp: 'bdix_circleftp_enabled',
+    bdix_dhakaflix: 'bdix_dhakaflix_enabled',
+    addons: 'addons_enabled',
+  };
+  for (const [kind, key] of Object.entries(unavailableFlags)) {
+    const provider = PROVIDERS.find((item) => item.kind === kind);
+    if (provider && !provider.available) settings[key] = false;
+  }
+  const active = PROVIDERS.find((item) => item.kind === settings.active_provider);
+  if (!active?.available) settings.active_provider = 'dramachi';
+  return settings;
 }
 
 async function writeSettings(env: Env, value: Record<string, unknown>): Promise<void> {
@@ -226,7 +244,7 @@ app.get('/api/providers', async (c) => {
     };
     return c.json(PROVIDERS.map((provider) => {
       const key = enabledKey[provider.kind];
-      return { ...provider, enabled: key ? settings[key] === true : false };
+      return { ...provider, enabled: provider.available && key ? settings[key] === true : false };
     }));
   } catch { return storeUnavailable(); }
 });
