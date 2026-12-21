@@ -27,6 +27,7 @@ interface Env {
   MEDIA_WORKER_TOKEN?: string;
   APP_ORIGIN?: string;
   DRAMACHI_API_URL?: string;
+  TV_ALLOWED_HOSTS?: string;
   CF_ACCESS_ISSUER?: string;
   CF_ACCESS_AUD?: string;
   CF_ACCESS_ALLOWED_EMAILS?: string;
@@ -844,10 +845,110 @@ app.delete('/api/tv/playlists/:index', async (c) => {
     return c.json(settings.playlists);
   } catch { return storeUnavailable(); }
 });
-app.get('/api/tv/channels', () => notImplemented('IPTV channel parsing'));
+const MAX_TV_PLAYLIST_BYTES = 15 * 1024 * 1024;
+const MAX_TV_CHANNELS = 2000;
+
+function approvedTvPlaylistUrl(raw: string, env: Env): URL | null {
+  try {
+    const url = new URL(raw);
+    const allowedHosts = (env.TV_ALLOWED_HOSTS || '').split(',').map((host) => host.trim().toLowerCase()).filter(Boolean);
+    const hostname = url.hostname.toLowerCase();
+    const isIpLiteral = hostname.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(hostname);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || isIpLiteral ||
+        hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') ||
+        hostname.endsWith('.internal') || hostname.endsWith('.home.arpa') || !allowedHosts.includes(hostname)) return null;
+    return url;
+  } catch { return null; }
+}
+
+function parseM3uPlaylist(source: string): Array<{ id: string; tvg_id: string | null; name: string; logo: string; group: string; country: string | null; stream_url: string; url: string }> {
+  const channels: Array<{ id: string; tvg_id: string | null; name: string; logo: string; group: string; country: string | null; stream_url: string; url: string }> = [];
+  let pending: { tvg_id: string | null; name: string; logo: string; group: string; country: string | null } | null = null;
+  const attr = (line: string, key: string): string | null => {
+    const match = new RegExp('(?:^|\\\\s)' + key + '=["\\\\']([^"\\\\']*)["\\\\']', 'i').exec(line);
+    return match?.[1]?.trim() || null;
+  };
+  for (const rawLine of source.split(/\\r?\\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF:')) {
+      const comma = line.indexOf(',');
+      const name = comma >= 0 ? line.slice(comma + 1).trim() : '';
+      pending = {
+        tvg_id: attr(line, 'tvg-id'), name: name.slice(0, 200),
+        logo: attr(line, 'tvg-logo') || '', group: attr(line, 'group-title') || '',
+        country: attr(line, 'tvg-country'),
+      };
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    if (!pending) continue;
+    try {
+      const stream = new URL(line);
+      if (!['http:', 'https:'].includes(stream.protocol) || stream.username || stream.password) { pending = null; continue; }
+      const streamUrl = stream.toString();
+      channels.push({
+        id: pending.tvg_id || streamUrl, tvg_id: pending.tvg_id,
+        name: pending.name || stream.hostname, logo: pending.logo,
+        group: pending.group, country: pending.country, stream_url: streamUrl, url: streamUrl,
+      });
+      if (channels.length >= MAX_TV_CHANNELS) break;
+    } catch { /* Ignore malformed stream URLs. */ }
+    pending = null;
+  }
+  return channels;
+}
+
+async function fetchTvPlaylist(raw: string, env: Env) {
+  const url = approvedTvPlaylistUrl(raw, env);
+  if (!url) throw new Error('TV playlist host is not in TV_ALLOWED_HOSTS');
+  const response = await fetch(url.toString(), { redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { Accept: 'application/vnd.apple.mpegurl, application/x-mpegURL, text/plain' } });
+  if (!response.ok || response.status >= 300) throw new Error('TV playlist source is unavailable or redirected');
+  const declaredSize = Number(response.headers.get('content-length') || 0);
+  if (declaredSize > MAX_TV_PLAYLIST_BYTES) throw new Error('TV playlist exceeds the size limit');
+  const bytes = await readBoundedBody(response, MAX_TV_PLAYLIST_BYTES);
+  if (!bytes) throw new Error('TV playlist is empty or exceeds the size limit');
+  return parseM3uPlaylist(new TextDecoder().decode(bytes));
+}
+
+app.get('/api/tv/channels', async (c) => {
+  try {
+    const settings = await readTvSettings(c.env);
+    const appSettings = await readSettings(c.env);
+    if (appSettings.tv_enabled !== true) return c.json([]);
+    const requested = (c.req.query('playlist') || '').trim();
+    const sources = requested ? settings.playlists.filter((source) => source === requested) : settings.playlists;
+    if (requested && sources.length === 0) return jsonError(404, 'not_found', 'Unknown playlist.');
+    if (sources.length === 0) return c.json([]);
+    if (!(c.env.TV_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure TV_ALLOWED_HOSTS with exact approved playlist hostnames before fetching playlists.');
+    const channels = [] as ReturnType<typeof parseM3uPlaylist>;
+    for (const source of sources) {
+      try { channels.push(...await fetchTvPlaylist(source, c.env)); }
+      catch { /* A failed source must not hide channels from other approved playlists. */ }
+      if (channels.length >= MAX_TV_CHANNELS) break;
+    }
+    const seen = new Set<string>();
+    return c.json(channels.filter((channel) => {
+      if (seen.has(channel.stream_url)) return false;
+      seen.add(channel.stream_url); return true;
+    }).slice(0, MAX_TV_CHANNELS));
+  } catch { return storeUnavailable(); }
+});
 app.get('/api/tv/stream', () => notImplemented('IPTV stream proxy'));
 app.options('/api/tv/stream', () => new Response(null, { status: 204 }));
-app.post('/api/tv/refresh', () => notImplemented('IPTV refresh'));
+app.post('/api/tv/refresh', async (c) => {
+  try {
+    const settings = await readTvSettings(c.env);
+    if (settings.playlists.length === 0) return jsonError(400, 'bad_request', 'No TV playlists are configured.');
+    if (!(c.env.TV_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure TV_ALLOWED_HOSTS with exact approved playlist hostnames before refreshing playlists.');
+    let channels = 0; let failed_playlists = 0;
+    for (const source of settings.playlists) {
+      try { channels += (await fetchTvPlaylist(source, c.env)).length; }
+      catch { failed_playlists += 1; }
+    }
+    return c.json({ ok: true, channels: Math.min(channels, MAX_TV_CHANNELS), failed_playlists });
+  } catch { return storeUnavailable(); }
+});
 
 app.get('/api/addons', () => notImplemented('Stremio addon management'));
 app.post('/api/addons', () => notImplemented('Stremio addon management'));
