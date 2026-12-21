@@ -137,3 +137,20 @@ npm run dev
 
 Do not delete the Rust backend or merge this branch until the checklist is
 completed and the replacement has passed real integration testing.
+
+
+### Playback session security requirements
+
+The Worker playback routes must remain unavailable until the following requirements are implemented and tested. Do not turn the endpoint into a general-purpose URL proxy.
+
+- Accept playback URLs only from an explicitly configured allowlist of approved provider/CDN hostnames, or from a separately verified owner-controlled source. A valid `http(s)` URL alone is not authorization.
+- Reject loopback, private, link-local, reserved, and internal network destinations. Resolve and validate destination addresses where the runtime permits it, and re-check every redirect; preferably disable redirects unless each hop can be validated.
+- Pin each session to its initial media host and explicitly registered subtitle hosts. Do not let a request path, query string, or subtitle URL widen the host allowlist.
+- Store sessions in a Cloudflare Durable Object (or another shared, strongly consistent session service), not module-global memory. Worker isolates are ephemeral and do not share in-memory maps. Session records need an unguessable identifier, bounded lifetime, bounded concurrent sessions, and cleanup.
+- Validate forwarded request headers against a small allowlist. Never forward browser-supplied headers or arbitrary authorization headers upstream. Keep provider credentials server-side and forward them only to the pinned media host.
+- Support only required methods (GET/HEAD), enforce request/response size and timeout limits, preserve byte-range semantics, and avoid unbounded manifest or segment caching.
+- Parse and rewrite HLS/DASH references without allowing absolute or relative references to escape the session's approved host set. Subtitle hosts must be registered at session creation and checked independently.
+- Playback source authorization is a product/security gate: only owner-owned, licensed, or otherwise explicitly authorized media sources may be configured. Do not add source resolvers for unauthorized catalogues or streams.
+- Add tests for private-IP targets, host lookalikes, redirect escapes, header leakage, session isolation/expiry, unregistered subtitles, malformed manifests, and byte ranges before enabling the routes.
+
+The current Worker intentionally returns HTTP 501 for playback session and proxy routes. Keep that behaviour until these controls and the Durable Object-backed session lifecycle are complete.
