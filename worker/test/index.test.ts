@@ -539,4 +539,85 @@ describe('NovaFlix Worker API', () => {
     expect(statements[0]?.values[0]).toContain('licensed.example.org');
   });
 
+
+  it('parses only allowlisted TV playlists with bounded, non-redirecting fetches', async () => {
+    const values = new Map<string, string>([
+      ['tv:v1', JSON.stringify({ playlists: ['https://lists.example.org/owned.m3u'], show_logos: true })],
+    ]);
+    const env = {
+      TV_ALLOWED_HOSTS: 'lists.example.org',
+      NOVAFLIX_KV: {
+        get: async (key: string) => values.get(key) ?? null,
+        put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+        delete: async (key: string) => { values.delete(key); },
+      },
+    };
+    const upstream = vi.fn(async () => new Response([
+      '#EXTM3U',
+      '#EXTINF:-1 tvg-id="news.one" tvg-logo="https://images.example.org/news.png" group-title="News",News One',
+      'https://streams.example.org/news/index.m3u8',
+      '#EXTINF:-1 group-title="Music",Music One',
+      'https://streams.example.org/music/index.m3u8',
+      '#EXTINF:-1,Unsafe',
+      'file:///etc/passwd',
+    ].join('\\n'), { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await request('/api/tv/channels', {}, env);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      {
+        id: 'news.one', tvg_id: 'news.one', name: 'News One',
+        logo: 'https://images.example.org/news.png', group: 'News', country: null,
+        stream_url: 'https://streams.example.org/news/index.m3u8',
+        url: 'https://streams.example.org/news/index.m3u8',
+      },
+      {
+        id: 'https://streams.example.org/music/index.m3u8', tvg_id: null, name: 'Music One',
+        logo: '', group: 'Music', country: null,
+        stream_url: 'https://streams.example.org/music/index.m3u8',
+        url: 'https://streams.example.org/music/index.m3u8',
+      },
+    ]);
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(String(upstream.mock.calls[0]?.[0])).toBe('https://lists.example.org/owned.m3u');
+  });
+
+  it('does not fetch a TV playlist host outside the exact allowlist', async () => {
+    const values = new Map<string, string>([
+      ['tv:v1', JSON.stringify({ playlists: ['https://lists.example.org/owned.m3u'] })],
+    ]);
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const response = await request('/api/tv/channels', {}, {
+      TV_ALLOWED_HOSTS: 'other.example.org',
+      NOVAFLIX_KV: {
+        get: async (key: string) => values.get(key) ?? null,
+        put: async () => undefined,
+        delete: async () => undefined,
+      },
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([]);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('reports failed TV playlist refreshes when an approved source redirects', async () => {
+    const values = new Map<string, string>([
+      ['tv:v1', JSON.stringify({ playlists: ['https://lists.example.org/owned.m3u'] })],
+    ]);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {
+      status: 302, headers: { location: 'https://other.example.org/redirected.m3u' },
+    })));
+    const response = await request('/api/tv/refresh', { method: 'POST' }, {
+      TV_ALLOWED_HOSTS: 'lists.example.org',
+      NOVAFLIX_KV: {
+        get: async (key: string) => values.get(key) ?? null,
+        put: async () => undefined,
+        delete: async () => undefined,
+      },
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ ok: true, channels: 0, failed_playlists: 1 });
+  });
+
 });
