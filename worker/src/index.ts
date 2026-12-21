@@ -134,9 +134,9 @@ app.use('*', async (c, next) => {
 app.get('/api/health', (c) => c.json({
   status: 'ok',
   runtime: 'cloudflare-workers',
-  storage_configured: storageConfigured(c.env),
-  storage_backend: c.env.NOVAFLIX_DB ? 'd1' : c.env.NOVAFLIX_KV ? 'kv-compatibility' : 'unconfigured',
-  media_worker_configured: Boolean(c.env.MEDIA_WORKER_URL && c.env.MEDIA_WORKER_TOKEN),
+  storage_configured: storageConfigured(c.env ?? {}),
+  storage_backend: c.env?.NOVAFLIX_DB ? 'd1' : c.env?.NOVAFLIX_KV ? 'kv-compatibility' : 'unconfigured',
+  media_worker_configured: Boolean(c.env?.MEDIA_WORKER_URL && c.env?.MEDIA_WORKER_TOKEN),
 }));
 
 // Provider scraping, catalog aggregation, and stream resolution are deliberately
@@ -248,7 +248,7 @@ app.get('/api/search', async (c) => {
     return jsonError(400, 'bad_request', 'page must be a whole number between 1 and 1000.');
   }
   try {
-    const base = new URL(c.env.DRAMACHI_API_URL || DRAMACHI_DEFAULT_API);
+    const base = new URL(c.env?.DRAMACHI_API_URL || DRAMACHI_DEFAULT_API);
     if (base.protocol !== 'https:') throw new Error('Dramachi API URL must use HTTPS.');
     base.search = new URLSearchParams({
       interface: 'search', q: query, filter: 'all', page: String(page),
