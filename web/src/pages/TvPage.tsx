@@ -8,6 +8,8 @@ import type { TvChannel } from '@/types';
 
 export function TvPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playerRef = useRef<shaka.Player | null>(null);
+  const destroyQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [channels, setChannels] = useState<TvChannel[]>([]);
   const [selected, setSelected] = useState<TvChannel | null>(null);
   const [query, setQuery] = useState('');
@@ -45,41 +47,50 @@ export function TvPage() {
       return;
     }
 
-    shaka.polyfill.installAll();
-    if (!shaka.Player.isBrowserSupported()) {
-      setPlaybackState('error');
-      setPlaybackError('This browser does not support the required media playback APIs.');
-      return;
-    }
-
     let disposed = false;
+    let onVideoError: (() => void) | null = null;
     setPlaybackState('loading');
     setPlaybackError(null);
-    const player = new shaka.Player(video);
-    const onVideoError = () => {
-      if (!disposed) {
+
+    const boot = async () => {
+      await destroyQueueRef.current.catch(() => undefined);
+      if (disposed) return;
+      shaka.polyfill.installAll();
+      if (!shaka.Player.isBrowserSupported()) {
         setPlaybackState('error');
-        setPlaybackError('The video element reported a playback error.');
+        setPlaybackError('This browser does not support the required media playback APIs.');
+        return;
+      }
+      const player = new shaka.Player(video);
+      playerRef.current = player;
+      onVideoError = () => {
+        if (!disposed) {
+          setPlaybackState('error');
+          setPlaybackError('The video element reported a playback error.');
+        }
+      };
+      video.addEventListener('error', onVideoError);
+      try {
+        await player.load(api.tvStreamUrl(selected.stream_url));
+        if (!disposed) setPlaybackState('ready');
+      } catch (cause) {
+        if (!disposed) {
+          setPlaybackState('error');
+          setPlaybackError(cause instanceof Error ? cause.message : 'Could not load this channel.');
+        }
       }
     };
-    video.addEventListener('error', onVideoError);
 
-    void player.load(api.tvStreamUrl(selected.stream_url)).then(() => {
-      if (!disposed) setPlaybackState('ready');
-    }).catch((cause: unknown) => {
-      if (!disposed) {
-        setPlaybackState('error');
-        setPlaybackError(cause instanceof Error ? cause.message : 'Could not load this channel.');
-      }
-    });
-
+    void boot();
     return () => {
       disposed = true;
-      video.removeEventListener('error', onVideoError);
+      if (onVideoError) video.removeEventListener('error', onVideoError);
       video.pause();
       video.removeAttribute('src');
       video.load();
-      void player.destroy();
+      const player = playerRef.current;
+      playerRef.current = null;
+      if (player) destroyQueueRef.current = player.destroy().catch(() => undefined);
     };
   }, [selected?.stream_url]);
 
