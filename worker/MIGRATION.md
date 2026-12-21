@@ -69,7 +69,7 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 - `CF_ACCESS_ISSUER` and `CF_ACCESS_AUD`: Cloudflare Access issuer and application audience.
 - `CF_ACCESS_ALLOWED_EMAILS`: comma-separated owner email allowlist. Protected API requests fail closed if it is missing.
 
-The Worker reports only adapters actually available in this migration as enabled. Legacy settings that mark unported adapters (MovieBox, 4KHDHub, BDIX, or addons) as enabled are normalized to disabled, and an unavailable active provider falls back to Dramachi. Settings updates and provider-toggle requests reject attempts to enable adapters that are not migrated.
+Adapter availability is an implementation status, not a licensing determination. The existing Dramachi search/details adapter has not been independently verified as an authorized catalogue source; the owner must confirm its rights and applicable terms before production use. No Dramachi stream resolver or download integration is enabled. The Worker reports only adapters actually available in this migration as enabled. Legacy settings that mark unported adapters (MovieBox, 4KHDHub, BDIX, or addons) as enabled are normalized to disabled, and an unavailable active provider falls back to Dramachi. Settings updates and provider-toggle requests reject attempts to enable adapters that are not migrated.
 
 D1 is the preferred backend. History upserts use a composite identity and favourite toggles use one atomic SQL upsert, avoiding the lost-update behaviour of KV read/modify/write. The KV fallback remains for compatibility and is not suitable for concurrent production writes. The original Rust application has no account system and uses local single-user storage. The Worker must not imply multi-user support. Before public exposure, first put a verified Cloudflare Access identity gate in front of the single-owner app. Multi-user accounts require a separately designed identity model, a user_id column/key on every persisted record, ownership-scoped queries, and a data migration; do not treat an email header or an unverified Access header as authentication.
 
@@ -99,7 +99,8 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Add a bounded, allowlisted poster proxy for the current Dramachi CDN.
 - [x] Validate settings payloads and normalize stale enable flags for provider adapters not yet migrated; reject attempts to activate unavailable providers.
 - [ ] Expand the poster host allowlist only when another provider's image CDN is verified.
-- [ ] Port TV playlist parsing, channel normalization, and stream forwarding.
+- [x] Port TV playlist configuration CRUD with HTTPS validation and D1/KV persistence.
+- [ ] Port TV playlist parsing, channel normalization, and stream forwarding; fetching must be restricted to owner-approved playlist hosts and bounded response sizes.
 - [ ] Replace the local download queue, resumable file writes, and SSE progress
       with the external media-job service and R2-backed result delivery.
 - [ ] Implement pause/resume/cancel semantics in the media-job service.
