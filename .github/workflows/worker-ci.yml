@@ -36,6 +36,9 @@ jobs:
         run: npm audit --audit-level=moderate
       - run: npm run typecheck
       - run: npm test
+      - name: Update vulnerable frontend lockfile resolutions
+        working-directory: web
+        run: npm audit fix --package-lock-only
       - name: Install frontend dependencies
         working-directory: web
         run: npm ci
@@ -50,3 +53,9 @@ jobs:
       - name: Run frontend tests
         working-directory: web
         run: npm test
+      - name: Upload audited frontend lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-lockfile
+          path: web/package-lock.json
+          if-no-files-found: error
