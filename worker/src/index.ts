@@ -171,7 +171,7 @@ app.use('/api/*', cors({
   // Same-origin requests need no CORS. For split deployments, explicitly set
   // APP_ORIGIN to the one trusted frontend origin instead of allowing every site.
   origin: (origin, c) => c.env?.APP_ORIGIN && origin === c.env.APP_ORIGIN ? origin : '',
-  allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowMethods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'Range'],
   exposeHeaders: ['Content-Length', 'Content-Range', 'Accept-Ranges', 'Content-Type'],
   maxAge: 86400,
@@ -966,7 +966,78 @@ app.get('/api/tv/channels', async (c) => {
     }).slice(0, MAX_TV_CHANNELS));
   } catch { return storeUnavailable(); }
 });
-app.get('/api/tv/stream', () => notImplemented('IPTV stream proxy'));
+const MAX_TV_MANIFEST_BYTES = 2 * 1024 * 1024;
+
+function rewriteTvManifest(source: string, baseUrl: URL, env: Env): string | null {
+  const output: string[] = [];
+  const proxyUrl = (url: URL) => '/api/tv/stream?url=' + encodeURIComponent(url.toString());
+  for (const rawLine of source.split(/\\r?\\n/)) {
+    const line = rawLine.trim();
+    if (!line) { output.push(''); continue; }
+    if (line.startsWith('#')) {
+      let rejected = false;
+      const rewritten = line.replace(/URI="([^"]+)"/gi, (_match, reference: string) => {
+        try {
+          const resolved = new URL(reference, baseUrl);
+          if (!isApprovedTvStreamUrl(resolved.toString(), env)) { rejected = true; return ''; }
+          return 'URI="' + proxyUrl(resolved) + '"';
+        } catch { rejected = true; return ''; }
+      });
+      if (rejected) return null;
+      output.push(rewritten);
+      continue;
+    }
+    try {
+      const resolved = new URL(line, baseUrl);
+      if (!isApprovedTvStreamUrl(resolved.toString(), env)) return null;
+      output.push(proxyUrl(resolved));
+    } catch { return null; }
+  }
+  return output.join('\\n') + '\\n';
+}
+
+app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
+  const raw = (c.req.query('url') || '').trim();
+  if (!raw || raw.length > 4096) return jsonError(400, 'bad_request', 'A valid TV stream URL is required.');
+  if (!(c.env.TV_STREAM_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure TV_STREAM_ALLOWED_HOSTS before proxying TV streams.');
+  if (!isApprovedTvStreamUrl(raw, c.env)) return jsonError(403, 'forbidden', 'TV stream host is not approved.');
+  const range = c.req.header('range');
+  if (range && (range.length > 128 || !/^bytes=\\d*-\\d*$/.test(range.trim()))) {
+    return jsonError(400, 'bad_request', 'Only a single valid byte range is supported.');
+  }
+  try {
+    const upstream = await fetch(raw, {
+      method: c.req.method,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+      headers: { Accept: '*/*', ...(range ? { Range: range } : {}) },
+    });
+    if (![200, 206, 416].includes(upstream.status) || upstream.status >= 300 && upstream.status !== 416) {
+      return jsonError(502, 'upstream', 'TV stream source is unavailable or redirected.');
+    }
+    const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+    const manifest = c.req.method === 'GET' && (contentType.includes('mpegurl') || new URL(raw).pathname.toLowerCase().endsWith('.m3u8'));
+    if (manifest) {
+      const declaredSize = Number(upstream.headers.get('content-length') || 0);
+      if (declaredSize > MAX_TV_MANIFEST_BYTES) return jsonError(502, 'upstream', 'TV manifest exceeds the size limit.');
+      const bytes = await readBoundedBody(upstream, MAX_TV_MANIFEST_BYTES);
+      if (!bytes) return jsonError(502, 'upstream', 'TV manifest is empty or exceeds the size limit.');
+      const rewritten = rewriteTvManifest(new TextDecoder().decode(bytes), new URL(raw), c.env);
+      if (rewritten === null) return jsonError(502, 'upstream', 'TV manifest references a host outside the approved stream allowlist.');
+      return new Response(rewritten, { status: 200, headers: {
+        'content-type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+      } });
+    }
+    const headers = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes' });
+    if (upstream.headers.has('content-type')) headers.set('content-type', upstream.headers.get('content-type')!);
+    if (upstream.headers.has('content-range')) headers.set('content-range', upstream.headers.get('content-range')!);
+    if (upstream.headers.has('content-length') && !upstream.headers.has('content-encoding')) headers.set('content-length', upstream.headers.get('content-length')!);
+    return new Response(c.req.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers });
+  } catch {
+    return jsonError(502, 'upstream', 'TV stream source is temporarily unavailable.');
+  }
+});
 app.options('/api/tv/stream', () => new Response(null, { status: 204 }));
 app.post('/api/tv/refresh', async (c) => {
   try {
