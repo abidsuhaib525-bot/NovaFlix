@@ -47,6 +47,12 @@ export function TvPage() {
       return;
     }
 
+    if (!selected.playback_token) {
+      setPlaybackState('error');
+      setPlaybackError('TV playback sessions are not configured on the server.');
+      return;
+    }
+
     let disposed = false;
     let onVideoError: (() => void) | null = null;
     setPlaybackState('loading');
@@ -71,7 +77,7 @@ export function TvPage() {
       };
       video.addEventListener('error', onVideoError);
       try {
-        await player.load(api.tvStreamUrl(selected.stream_url));
+        await player.load(api.tvStreamUrl(selected.stream_url, selected.playback_token));
         if (!disposed) setPlaybackState('ready');
       } catch (cause) {
         if (!disposed) {
@@ -163,7 +169,7 @@ export function TvPage() {
                 {channels.length === 0 && <Link to="/settings" className="mt-2 block text-accent hover:underline">Manage playlists in Settings</Link>}
               </div>
             ) : filtered.map((channel) => (
-              <button key={channel.stream_url} type="button" onClick={() => setSelected(channel)} className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition ${selected?.stream_url === channel.stream_url ? 'bg-accent/10 text-accent' : 'text-fg-default hover:bg-bg-hover'}`}>
+              <button key={channel.stream_url} type="button" onClick={() => setSelected(channel)} disabled={!channel.playback_token} className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition ${selected?.stream_url === channel.stream_url ? 'bg-accent/10 text-accent' : 'text-fg-default hover:bg-bg-hover'}`}>
                 <span className="min-w-0">
                   <span className="block truncate text-[12px] font-medium">{channel.name}</span>
                   <span className="mt-0.5 block truncate text-[10px] text-fg-subtle">{channel.group || 'Other'}</span>
