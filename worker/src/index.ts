@@ -28,6 +28,7 @@ interface Env {
   APP_ORIGIN?: string;
   DRAMACHI_API_URL?: string;
   TV_ALLOWED_HOSTS?: string;
+  TV_STREAM_ALLOWED_HOSTS?: string;
   CF_ACCESS_ISSUER?: string;
   CF_ACCESS_AUD?: string;
   CF_ACCESS_ALLOWED_EMAILS?: string;
@@ -899,6 +900,18 @@ function parseM3uPlaylist(source: string): Array<{ id: string; tvg_id: string | 
   return channels;
 }
 
+function isApprovedTvStreamUrl(raw: string, env: Env): boolean {
+  try {
+    const url = new URL(raw);
+    const hostname = url.hostname.toLowerCase();
+    const allowedHosts = (env.TV_STREAM_ALLOWED_HOSTS || '').split(',').map((host) => host.trim().toLowerCase()).filter(Boolean);
+    const isIpLiteral = hostname.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(hostname);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port && !isIpLiteral &&
+      hostname !== 'localhost' && !hostname.endsWith('.localhost') && !hostname.endsWith('.local') &&
+      !hostname.endsWith('.internal') && !hostname.endsWith('.home.arpa') && allowedHosts.includes(hostname);
+  } catch { return false; }
+}
+
 async function fetchTvPlaylist(raw: string, env: Env) {
   const url = approvedTvPlaylistUrl(raw, env);
   if (!url) throw new Error('TV playlist host is not in TV_ALLOWED_HOSTS');
@@ -908,7 +921,7 @@ async function fetchTvPlaylist(raw: string, env: Env) {
   if (declaredSize > MAX_TV_PLAYLIST_BYTES) throw new Error('TV playlist exceeds the size limit');
   const bytes = await readBoundedBody(response, MAX_TV_PLAYLIST_BYTES);
   if (!bytes) throw new Error('TV playlist is empty or exceeds the size limit');
-  return parseM3uPlaylist(new TextDecoder().decode(bytes));
+  return parseM3uPlaylist(new TextDecoder().decode(bytes)).filter((channel) => isApprovedTvStreamUrl(channel.stream_url, env));
 }
 
 app.get('/api/tv/channels', async (c) => {
@@ -920,7 +933,7 @@ app.get('/api/tv/channels', async (c) => {
     const sources = requested ? settings.playlists.filter((source) => source === requested) : settings.playlists;
     if (requested && sources.length === 0) return jsonError(404, 'not_found', 'Unknown playlist.');
     if (sources.length === 0) return c.json([]);
-    if (!(c.env.TV_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure TV_ALLOWED_HOSTS with exact approved playlist hostnames before fetching playlists.');
+    if (!(c.env.TV_ALLOWED_HOSTS || '').trim() || !(c.env.TV_STREAM_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure exact TV_ALLOWED_HOSTS and TV_STREAM_ALLOWED_HOSTS hostnames before fetching playlists.');
     const channels = [] as ReturnType<typeof parseM3uPlaylist>;
     for (const source of sources) {
       try { channels.push(...await fetchTvPlaylist(source, c.env)); }
@@ -940,7 +953,7 @@ app.post('/api/tv/refresh', async (c) => {
   try {
     const settings = await readTvSettings(c.env);
     if (settings.playlists.length === 0) return jsonError(400, 'bad_request', 'No TV playlists are configured.');
-    if (!(c.env.TV_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure TV_ALLOWED_HOSTS with exact approved playlist hostnames before refreshing playlists.');
+    if (!(c.env.TV_ALLOWED_HOSTS || '').trim() || !(c.env.TV_STREAM_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure exact TV_ALLOWED_HOSTS and TV_STREAM_ALLOWED_HOSTS hostnames before refreshing playlists.');
     let channels = 0; let failed_playlists = 0;
     for (const source of settings.playlists) {
       try { channels += (await fetchTvPlaylist(source, c.env)).length; }
