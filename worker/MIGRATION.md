@@ -79,7 +79,8 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [ ] Port playback session creation and secure proxying of HLS/DASH manifests,
       segments, byte ranges, and subtitles. Preserve the existing host/session
       restrictions and rewrite relative manifest URLs correctly.
-- [ ] Port poster caching and complete settings validation/migration.
+- [x] Add a bounded, allowlisted poster proxy for the current Dramachi CDN.
+- [ ] Expand the poster host allowlist only when another provider's image CDN is verified; complete settings validation/migration.
 - [ ] Port TV playlist parsing, channel normalization, and stream forwarding.
 - [ ] Replace the local download queue, resumable file writes, and SSE progress
       with the external media-job service and R2-backed result delivery.
