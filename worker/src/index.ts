@@ -496,8 +496,30 @@ app.get('/api/poster', async (c) => {
 
 app.get('/api/search/suggest', () => notImplemented('Search suggestions'));
 app.get('/api/homepage', () => notImplemented('Homepage catalog'));
-app.get('/api/homepage/tabs', () => notImplemented('Homepage tabs'));
-app.get('/api/browse/presets', () => notImplemented('Browse presets'));
+
+// These are static API contracts from the Rust backend. The adult-only tab is
+// intentionally omitted; a settings flag must not expose mature catalogue data.
+const HOMEPAGE_TABS = [
+  { id: '1', label: 'For You', blurb: 'Movies and series, freshly added', mature: false },
+  { id: '19', label: 'Hollywood', blurb: 'Hollywood and international blockbusters', mature: false },
+  { id: '2', label: 'Bollywood', blurb: 'Hindi and Bollywood films', mature: false },
+  { id: '5', label: 'TV Series', blurb: 'Indian and international television', mature: false },
+  { id: '18', label: 'Indian Drama', blurb: 'Romance and family drama serials', mature: false },
+  { id: '20', label: 'Reality TV', blurb: 'Reality and competition shows', mature: false },
+  { id: '8', label: 'Anime', blurb: 'Japanese animation', mature: false },
+  { id: '23', label: 'Kids', blurb: 'Animation and family films', mature: false },
+  { id: '7', label: 'Short Films', blurb: 'Independent and short films', mature: false },
+] as const;
+
+const BROWSE_PRESETS = [
+  { key: 'trending', label: 'Trending', metric: 'trending', sources: ['1', '5', '7'] },
+  { key: 'top_rated_all_time', label: 'Top Rated', metric: 'rating', sources: ['1', '2', '5', '19'] },
+  { key: 'top_rated_recent', label: 'Top Rated This Month', metric: 'recent_rating', sources: ['1', '2', '18'] },
+  { key: 'most_watched', label: 'Most Watched', metric: 'popularity', sources: ['1', '5', '20'] },
+] as const;
+
+app.get('/api/homepage/tabs', (c) => c.json(HOMEPAGE_TABS));
+app.get('/api/browse/presets', (c) => c.json(BROWSE_PRESETS));
 app.get('/api/browse/all', () => notImplemented('Browse catalog'));
 app.get('/api/browse/:preset', () => notImplemented('Browse catalog'));
 app.get('/api/streams', () => notImplemented('Stream resolution'));
