@@ -546,6 +546,7 @@ describe('NovaFlix Worker API', () => {
     ]);
     const env = {
       TV_ALLOWED_HOSTS: 'lists.example.org',
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
       NOVAFLIX_KV: {
         get: async (key: string) => values.get(key) ?? null,
         put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
@@ -590,6 +591,7 @@ describe('NovaFlix Worker API', () => {
     vi.stubGlobal('fetch', upstream);
     const response = await request('/api/tv/channels', {}, {
       TV_ALLOWED_HOSTS: 'other.example.org',
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
       NOVAFLIX_KV: {
         get: async (key: string) => values.get(key) ?? null,
         put: async () => undefined,
@@ -610,6 +612,7 @@ describe('NovaFlix Worker API', () => {
     })));
     const response = await request('/api/tv/refresh', { method: 'POST' }, {
       TV_ALLOWED_HOSTS: 'lists.example.org',
+      TV_STREAM_ALLOWED_HOSTS: 'streams.example.org',
       NOVAFLIX_KV: {
         get: async (key: string) => values.get(key) ?? null,
         put: async () => undefined,
