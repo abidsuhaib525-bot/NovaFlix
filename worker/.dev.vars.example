@@ -1,8 +1,17 @@
 # Copy to .dev.vars for local development. Never commit real tokens.
+# Media job service credentials are only used when that service is implemented.
 # MEDIA_WORKER_URL=https://your-media-service.example
 # MEDIA_WORKER_TOKEN=replace-with-a-secret
-\n# Cloudflare Access JWT verification (required outside local development)\n# CF_ACCESS_ISSUER=https://your-team.cloudflareaccess.com\n# CF_ACCESS_AUD=your-access-application-audience-tag\n# APP_ENV=development\n# ACCESS_AUTH_DISABLED=true  # local development only; never set in production\n
-# Exact owner-approved HTTPS playlist hosts; no wildcards. Playlist fetching is disabled when empty.
+
+# Cloudflare Access JWT verification (required outside local development).
+# CF_ACCESS_ISSUER=https://your-team.cloudflareaccess.com
+# CF_ACCESS_AUD=your-access-application-audience-tag
+# CF_ACCESS_ALLOWED_EMAILS=owner@example.com
+# APP_ENV=development
+# ACCESS_AUTH_DISABLED=true  # local development only; never set in production
+# APP_ORIGIN=http://localhost:5173
+
+# Exact owner-approved HTTPS playlist-file hosts; no wildcards.
 # TV_ALLOWED_HOSTS=lists.example.org
 # Exact owner-approved HTTPS channel stream hosts; no wildcards.
 # TV_STREAM_ALLOWED_HOSTS=streams.example.org
