@@ -232,7 +232,7 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('keeps Dramachi unavailable until the owner explicitly authorizes the source', async () => {
-    const env = { NOVAFLIX_KV: { get: async () => null, put: async () => undefined, delete: async () => undefined } };
+    const env = { DRAMACHI_AUTHORIZED: undefined, NOVAFLIX_KV: { get: async () => null, put: async () => undefined, delete: async () => undefined } };
     const providers = await request('/api/providers', {}, env);
     const rows = await providers.json() as Array<{ kind: string; available: boolean; enabled: boolean }>;
     expect(rows.find((row) => row.kind === 'dramachi')).toMatchObject({ available: false, enabled: false });
