@@ -1,3 +1,7 @@
+export function isAccessEmailAllowed(email: unknown, allowedEmails: string[]): boolean {
+  return typeof email === 'string' && allowedEmails.includes(email.trim().toLowerCase());
+}
+
 export interface AccessClaims {
   iss: string;
   aud: string | string[];
