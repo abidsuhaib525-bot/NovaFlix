@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 
+const testEnv = { APP_ENV: 'development', ACCESS_AUTH_DISABLED: 'true' };
+const request = (input: RequestInfo | URL, init?: RequestInit, env: object = testEnv) => app.request(input, init, env);
+
 describe('NovaFlix Worker API', () => {
   it('exposes a health endpoint without requiring optional bindings', async () => {
-    const response = await app.request('/api/health');
+    const response = await request('/api/health');
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       status: 'ok',
@@ -13,7 +16,7 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('keeps API errors compatible with the frontend error contract', async () => {
-    const response = await app.request('/api/unknown');
+    const response = await request('/api/unknown');
     expect(response.status).toBe(404);
     await expect(response.json()).resolves.toMatchObject({
       kind: 'not_found',
@@ -22,7 +25,7 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('does not pretend native provider work has been migrated', async () => {
-    const response = await app.request('/api/search?provider=moviebox&q=test');
+    const response = await request('/api/search?provider=moviebox&q=test');
     expect(response.status).toBe(501);
     await expect(response.json()).resolves.toMatchObject({ kind: 'unavailable' });
   });
@@ -39,7 +42,7 @@ describe('NovaFlix Worker API', () => {
       ],
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', upstream);
-    const response = await app.request('/api/search?provider=dramachi&q=example&page=2');
+    const response = await request('/api/search?provider=dramachi&q=example&page=2');
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual([
       {
@@ -91,7 +94,7 @@ describe('NovaFlix Worker API', () => {
       throw new Error('Unexpected Dramachi request');
     });
     vi.stubGlobal('fetch', upstream);
-    const response = await app.request('/api/details?provider=dramachi&id=title-9');
+    const response = await request('/api/details?provider=dramachi&id=title-9');
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       id: { provider: 'dramachi', value: 'title-9' },
@@ -126,7 +129,7 @@ describe('NovaFlix Worker API', () => {
       headers: { 'content-type': 'image/webp', 'content-length': '3' },
     }));
     vi.stubGlobal('fetch', upstream);
-    const response = await app.request('/api/poster?url=' + encodeURIComponent('https://static.nodeobjects.com/thumbnail/poster.webp'));
+    const response = await request('/api/poster?url=' + encodeURIComponent('https://static.nodeobjects.com/thumbnail/poster.webp'));
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('image/webp');
     expect(response.headers.get('cache-control')).toContain('max-age=86400');
@@ -137,14 +140,14 @@ describe('NovaFlix Worker API', () => {
   it('rejects unapproved poster hosts without making an upstream request', async () => {
     const upstream = vi.fn();
     vi.stubGlobal('fetch', upstream);
-    const response = await app.request('/api/poster?url=' + encodeURIComponent('https://example.com/poster.jpg'));
+    const response = await request('/api/poster?url=' + encodeURIComponent('https://example.com/poster.jpg'));
     expect(response.status).toBe(400);
     expect(upstream).not.toHaveBeenCalled();
   });
 
   it('validates provider and pagination on search requests', async () => {
-    expect((await app.request('/api/search?q=test')).status).toBe(400);
-    expect((await app.request('/api/search?provider=dramachi&q=test&page=0')).status).toBe(400);
+    expect((await request('/api/search?q=test')).status).toBe(400);
+    expect((await request('/api/search?provider=dramachi&q=test&page=0')).status).toBe(400);
   });
 
   it('accepts the frontend WatchHistoryItem shape for mark-watched', async () => {
@@ -156,7 +159,7 @@ describe('NovaFlix Worker API', () => {
         delete: async (key: string) => { values.delete(key); },
       },
     };
-    const response = await app.request('/api/history/mark-watched', {
+    const response = await request('/api/history/mark-watched', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -182,7 +185,7 @@ describe('NovaFlix Worker API', () => {
   });
 
   it('returns 400 for malformed progress JSON instead of a storage error', async () => {
-    const response = await app.request('/api/history/progress', {
+    const response = await request('/api/history/progress', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{not-json',
@@ -205,7 +208,7 @@ describe('NovaFlix Worker API', () => {
       put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
       delete: async (key: string) => { values.delete(key); },
     } };
-    const before = await app.request('/api/providers', {}, env);
+    const before = await request('/api/providers', {}, env);
     expect(before.status).toBe(200);
     const providers = await before.json() as Array<{ kind: string; enabled: boolean; available: boolean }>;
     expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: true, available: false });
@@ -214,12 +217,12 @@ describe('NovaFlix Worker API', () => {
     expect(providers.find((item) => item.kind === 'addons')).toMatchObject({ enabled: false, available: false });
     expect(providers.find((item) => item.kind === 'bdix_circleftp')).toMatchObject({ enabled: false, available: false });
 
-    const changed = await app.request('/api/providers/enabled', {
+    const changed = await request('/api/providers/enabled', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'dramachi', enabled: false }),
     }, env);
     expect(changed.status).toBe(200);
-    const after = await app.request('/api/providers', {}, env);
+    const after = await request('/api/providers', {}, env);
     const updated = await after.json() as Array<{ kind: string; enabled: boolean }>;
     expect(updated.find((item) => item.kind === 'dramachi')?.enabled).toBe(false);
   });
@@ -239,7 +242,7 @@ describe('NovaFlix Worker API', () => {
         return statement;
       },
     };
-    const history = await app.request('/api/history', {
+    const history = await request('/api/history', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', season: 2, episode: 3, title: 'Example' }),
     }, { NOVAFLIX_DB: db });
@@ -247,7 +250,7 @@ describe('NovaFlix Worker API', () => {
     expect(statements[0]?.sql).toContain('ON CONFLICT(collection, item_key) DO UPDATE');
     expect(statements[0]?.values[0]).toBe(JSON.stringify(['dramachi', 'title-1', 2, 3]));
 
-    const favorite = await app.request('/api/favorites', {
+    const favorite = await request('/api/favorites', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', stype: 2 }),
     }, { NOVAFLIX_DB: db });
@@ -262,19 +265,19 @@ describe('NovaFlix Worker API', () => {
       put: async () => undefined,
       delete: async () => undefined,
     } };
-    const invalidSeason = await app.request('/api/history', {
+    const invalidSeason = await request('/api/history', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', season: -1 }),
     }, env);
     expect(invalidSeason.status).toBe(400);
 
-    const invalidFavoriteType = await app.request('/api/favorites', {
+    const invalidFavoriteType = await request('/api/favorites', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', stype: 'series' }),
     }, env);
     expect(invalidFavoriteType.status).toBe(400);
 
-    const malformedFavorite = await app.request('/api/favorites', {
+    const malformedFavorite = await request('/api/favorites', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: '{broken',
     }, env);
@@ -287,32 +290,32 @@ describe('NovaFlix Worker API', () => {
       put: async () => undefined,
       delete: async () => undefined,
     } };
-    const response = await app.request('/api/settings', {}, env);
+    const response = await request('/api/settings', {}, env);
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       active_provider: 'moviebox',
       moviebox_enabled: true,
       mature_content_enabled: false,
     });
-    const invalid = await app.request('/api/settings', {
+    const invalid = await request('/api/settings', {
       method: 'PUT', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ moviebox_enabled: 'yes' }),
     }, env);
     expect(invalid.status).toBe(400);
 
-    const invalidDirectory = await app.request('/api/settings', {
+    const invalidDirectory = await request('/api/settings', {
       method: 'PUT', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ download_dir: 42 }),
     }, env);
     expect(invalidDirectory.status).toBe(400);
 
-    const invalidQuality = await app.request('/api/settings', {
+    const invalidQuality = await request('/api/settings', {
       method: 'PUT', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ default_quality: { value: '1080p' } }),
     }, env);
     expect(invalidQuality.status).toBe(400);
 
-    const validNullableFields = await app.request('/api/settings', {
+    const validNullableFields = await request('/api/settings', {
       method: 'PUT', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ download_dir: null, default_quality: '1080p' }),
     }, env);
