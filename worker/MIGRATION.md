@@ -75,7 +75,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [ ] Port playback session creation and secure proxying of HLS/DASH manifests,
       segments, byte ranges, and subtitles. Preserve the existing host/session
       restrictions and rewrite relative manifest URLs correctly.
-- [ ] Port poster caching and settings/provider controls.
+- [ ] Port poster caching and complete settings validation/migration.
 - [ ] Port TV playlist parsing, channel normalization, and stream forwarding.
 - [ ] Replace the local download queue, resumable file writes, and SSE progress
       with the external media-job service and R2-backed result delivery.
@@ -84,7 +84,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       types; do not treat the current scaffold tests as feature-parity tests.
 - [ ] Run the Worker locally, run typecheck/tests, build the SPA, and validate
       browser playback and downloads against real provider responses.
-- [ ] Configure production bindings, secrets, custom domain, and deployment.
+- [ ] Configure production bindings, secrets, custom domain, and deployment. This requires the owner's Cloudflare account and database/service resources; no credentials should be committed.
 - [ ] Keep Docker/Rust deployment available as rollback until parity is signed off.
 
 ## Local commands
