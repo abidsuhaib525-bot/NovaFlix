@@ -985,7 +985,7 @@ function rewriteTvManifest(source: string, baseUrl: URL, env: Env): string | nul
       let rejected = false;
       const rewritten = line.replace(/URI="([^"]+)"/gi, (_match, reference: string) => {
         try {
-          const resolved = new URL(reference, baseUrl);
+          const resolved = resolveTvManifestReference(baseUrl, reference);
           if (!isApprovedTvStreamUrl(resolved.toString(), env)) { rejected = true; return ''; }
           return 'URI="' + proxyUrl(resolved) + '"';
         } catch { rejected = true; return ''; }
