@@ -14,6 +14,7 @@ The Worker currently provides:
 - Health endpoint with binding diagnostics.
 - SPA asset fallback through the Workers static-assets binding.
 - D1-backed history, favourites, and settings endpoints, with KV retained only as a temporary compatibility fallback.
+- Request validation for history/favourite identities, episode numbers, favourite media types, timestamps, and settings fields; malformed JSON is reported as HTTP 400.
 - Dramachi search through its JSON API, with pagination validation, normalized catalog items, and upstream error handling.
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
@@ -85,6 +86,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [ ] Replace the local download queue, resumable file writes, and SSE progress
       with the external media-job service and R2-backed result delivery.
 - [ ] Implement pause/resume/cancel semantics in the media-job service.
+- [x] Add Worker route tests for D1 history upserts/favourite toggles and invalid library payloads.
 - [ ] Add contract tests against the existing Rust API fixtures and frontend
       types; do not treat the current scaffold tests as feature-parity tests.
 - [ ] Run the Worker locally, run typecheck/tests, build the SPA, and validate
