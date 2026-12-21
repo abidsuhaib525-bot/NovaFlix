@@ -24,6 +24,11 @@ async function makeTvSessionToken(source: string): Promise<string> {
   return payload + '.' + encodedSignature;
 }
 
+async function tvStreamPath(url: string, sessionSource = url): Promise<string> {
+  const session = await makeTvSessionToken(sessionSource);
+  return '/api/tv/stream?url=' + encodeURIComponent(url) + '&session=' + encodeURIComponent(session);
+}
+
 describe('NovaFlix Worker API', () => {
   it('exposes a health endpoint without requiring optional bindings', async () => {
     const response = await app.request('/api/health', {}, {});
