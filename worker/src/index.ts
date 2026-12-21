@@ -1032,6 +1032,8 @@ app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
       return jsonError(502, 'upstream', 'TV stream source is unavailable or redirected.');
     }
     const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+    const isDash = c.req.method === 'GET' && (contentType.includes('dash+xml') || new URL(raw).pathname.toLowerCase().endsWith('.mpd'));
+    if (isDash) return notImplemented('DASH manifest rewriting');
     const manifest = c.req.method === 'GET' && (contentType.includes('mpegurl') || new URL(raw).pathname.toLowerCase().endsWith('.m3u8'));
     if (manifest && range) return jsonError(400, 'bad_request', 'Byte ranges are not supported for HLS manifests.');
     if (manifest) {
