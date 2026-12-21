@@ -122,7 +122,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [ ] Run the Worker locally and validate browser behavior against owner-approved real source responses, including playback and downloads once those services exist.
 - [x] Add a verified Cloudflare Access JWT gate for the single-owner Worker; fail closed when issuer/audience/owner allowlist configuration is missing.
 - [ ] Configure a Cloudflare Access application and owner-only allow policy, then supply its issuer and audience in Worker secrets/vars before exposure. The Worker verifies the JWT; the Access policy must still restrict who Cloudflare admits.
-- [ ] If multi-user accounts are required, design account lifecycle and user_id ownership across D1/KV before implementing tenant-scoped reads/writes; the original Rust app has no such contract.
+- [x] Preserve the original single-owner model behind Cloudflare Access for this migration. Multi-user tenancy is explicitly out of scope; if it is ever added, design account lifecycle and user_id ownership across every D1/KV read/write first.
 - [ ] Configure production bindings, secrets, custom domain, and deployment. This requires the owner's Cloudflare account and database/service resources; no credentials should be committed.
 - [ ] Keep Docker/Rust deployment available as rollback until parity is signed off.
 
