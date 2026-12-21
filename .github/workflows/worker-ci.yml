@@ -39,6 +39,11 @@ jobs:
       - name: Install frontend dependencies
         working-directory: web
         run: npm ci
+      - name: Report frontend dependency audit
+        working-directory: web
+        run: |
+          npm audit --json > /tmp/web-npm-audit.json || true
+          node -e "const a=require('/tmp/web-npm-audit.json'); console.log(JSON.stringify({metadata:a.metadata?.vulnerabilities, vulnerabilities:Object.entries(a.vulnerabilities||{}).map(([name,v])=>({name,severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x==='string'?x:{name:x.name,title:x.title,range:x.range,url:x.url})}))},null,2))"
       - name: Typecheck and build frontend
         working-directory: web
         run: npm run build
