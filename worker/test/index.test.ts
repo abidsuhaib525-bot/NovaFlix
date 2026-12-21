@@ -553,7 +553,7 @@ describe('NovaFlix Worker API', () => {
         delete: async (key: string) => { values.delete(key); },
       },
     };
-    const upstream = vi.fn(async () => new Response([
+    const upstream = vi.fn(async (_input: RequestInfo | URL) => new Response([
       '#EXTM3U',
       '#EXTINF:-1 tvg-id="news.one" tvg-logo="https://images.example.org/news.png" group-title="News",News One',
       'https://streams.example.org/news/index.m3u8',
