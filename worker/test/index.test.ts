@@ -456,4 +456,83 @@ describe('NovaFlix Worker API', () => {
     expect(validNullableFields.status).toBe(200);
     await expect(validNullableFields.json()).resolves.toMatchObject({ download_dir: null, default_quality: '1080p' });
   });
+
+  it('persists TV playlist configuration without fetching media URLs', async () => {
+    const values = new Map<string, string>();
+    const env = { NOVAFLIX_KV: {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+      delete: async (key: string) => { values.delete(key); },
+    } };
+    const empty = await request('/api/tv/playlists', {}, env);
+    expect(empty.status).toBe(200);
+    await expect(empty.json()).resolves.toEqual([]);
+
+    const added = await request('/api/tv/playlists', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'https://media.example.org/playlist.m3u' }),
+    }, env);
+    expect(added.status).toBe(200);
+    await expect(added.json()).resolves.toEqual(['https://media.example.org/playlist.m3u']);
+
+    const listed = await request('/api/tv/playlists', {}, env);
+    await expect(listed.json()).resolves.toEqual(['https://media.example.org/playlist.m3u']);
+
+    const removed = await request('/api/tv/playlists/0', { method: 'DELETE' }, env);
+    expect(removed.status).toBe(200);
+    await expect(removed.json()).resolves.toEqual([]);
+  });
+
+  it('rejects unsafe and duplicate TV playlist URLs without fetching them', async () => {
+    const values = new Map<string, string>();
+    const env = { NOVAFLIX_KV: {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+      delete: async (key: string) => { values.delete(key); },
+    } };
+    for (const source of [
+      'http://media.example.org/list.m3u',
+      'https://user:pass@media.example.org/list.m3u',
+      'https://localhost/list.m3u',
+      'file:///etc/passwd',
+      'not-a-url',
+    ]) {
+      const response = await request('/api/tv/playlists', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ source }),
+      }, env);
+      expect(response.status).toBe(400);
+    }
+    const add = () => request('/api/tv/playlists', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'https://media.example.org/list.m3u' }),
+    }, env);
+    expect((await add()).status).toBe(200);
+    expect((await add()).status).toBe(400);
+  });
+
+  it('stores TV playlist settings in D1 app_settings when D1 is configured', async () => {
+    const statements: Array<{ sql: string; values: unknown[] }> = [];
+    const db = {
+      prepare(sql: string) {
+        const statement = {
+          values: [] as unknown[],
+          bind(...values: unknown[]) { this.values = values; return this; },
+          async first<T>() { return null as T | null; },
+          async all<T>() { return { results: [] as T[], success: true }; },
+          async run() { statements.push({ sql, values: this.values }); return { success: true }; },
+        };
+        return statement;
+      },
+    };
+    const response = await request('/api/tv/playlists', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'https://licensed.example.org/channels.m3u' }),
+    }, { NOVAFLIX_DB: db });
+    expect(response.status).toBe(200);
+    expect(statements).toHaveLength(1);
+    expect(statements[0]?.sql).toContain("setting_key = 'tv'");
+    expect(statements[0]?.values[0]).toContain('licensed.example.org');
+  });
+
 });
