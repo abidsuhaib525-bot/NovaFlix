@@ -204,7 +204,11 @@ function ProviderSection({
                   hint={
                     provider.available
                       ? undefined
-                      : 'Unreachable right now. BDIX sources only answer on a local ISP network.'
+                      : provider.kind === 'dramachi'
+                        ? 'Disabled until the owner confirms that this source is authorized.'
+                        : provider.kind.startsWith('bdix_')
+                          ? 'BDIX sources only answer on a local ISP network.'
+                          : 'This provider adapter is not migrated in the Worker yet.'
                   }
                   // Coerced to a boolean rather than passed through: `draft[key]`
                   // is typed as the union of every `Settings` field, which
@@ -224,7 +228,7 @@ function ProviderSection({
                   <input
                     type="radio"
                     name="active-provider"
-                    checked={draft.active_provider === provider.kind}
+                    checked={provider.available && draft.active_provider === provider.kind}
                     disabled={!provider.available || !provider.capabilities.supports_search}
                     onChange={() => {
                       onPatch('active_provider', provider.kind);
@@ -232,7 +236,7 @@ function ProviderSection({
                     className="accent-[var(--accent)]"
                   />
                   <span className={draft.active_provider === provider.kind ? 'font-bold text-accent' : ''}>
-                    Default search provider {draft.active_provider === provider.kind ? '(Active)' : ''}{' '}
+                    Default search provider {provider.available && draft.active_provider === provider.kind ? '(Active)' : ''}{' '}
                     {provider.kind === 'moviebox' ? '⭐ Recommended' : ''}
                   </span>
                 </label>
