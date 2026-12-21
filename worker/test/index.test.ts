@@ -26,4 +26,54 @@ describe('NovaFlix Worker API', () => {
     expect(response.status).toBe(501);
     await expect(response.json()).resolves.toMatchObject({ kind: 'unavailable' });
   });
+  it('accepts the frontend WatchHistoryItem shape for mark-watched', async () => {
+    const values = new Map<string, string>();
+    const env = {
+      NOVAFLIX_KV: {
+        get: async (key: string) => values.get(key) ?? null,
+        put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+        delete: async (key: string) => { values.delete(key); },
+      },
+    };
+    const response = await app.request('/api/history/mark-watched', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'moviebox',
+        subject_id: 'title-1',
+        title: 'Example',
+        season: 1,
+        episode: 2,
+        progress_seconds: 1450,
+        duration_seconds: 1800,
+        completed: true,
+      }),
+    }, env);
+    expect(response.status).toBe(200);
+    const rows = JSON.parse(values.get('history:v1') ?? '[]') as Array<Record<string, unknown>>;
+    expect(rows[0]).toMatchObject({
+      provider: 'moviebox',
+      subject_id: 'title-1',
+      progress_seconds: 1800,
+      duration_seconds: 1800,
+      completed: true,
+    });
+  });
+
+  it('returns 400 for malformed progress JSON instead of a storage error', async () => {
+    const response = await app.request('/api/history/progress', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{not-json',
+    }, {
+      NOVAFLIX_KV: {
+        get: async () => null,
+        put: async () => undefined,
+        delete: async () => undefined,
+      },
+    });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'bad_request' });
+  });
+
 });
