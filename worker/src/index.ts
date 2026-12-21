@@ -971,7 +971,7 @@ const MAX_TV_MANIFEST_BYTES = 2 * 1024 * 1024;
 function rewriteTvManifest(source: string, baseUrl: URL, env: Env): string | null {
   const output: string[] = [];
   const proxyUrl = (url: URL) => '/api/tv/stream?url=' + encodeURIComponent(url.toString());
-  for (const rawLine of source.split(/\\r?\\n/)) {
+  for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) { output.push(''); continue; }
     if (line.startsWith('#')) {
@@ -993,7 +993,7 @@ function rewriteTvManifest(source: string, baseUrl: URL, env: Env): string | nul
       output.push(proxyUrl(resolved));
     } catch { return null; }
   }
-  return output.join('\\n') + '\\n';
+  return output.join('\n') + '\n';
 }
 
 app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
@@ -1002,7 +1002,7 @@ app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
   if (!(c.env.TV_STREAM_ALLOWED_HOSTS || '').trim()) return jsonError(503, 'tv_sources_unconfigured', 'Configure TV_STREAM_ALLOWED_HOSTS before proxying TV streams.');
   if (!isApprovedTvStreamUrl(raw, c.env)) return jsonError(403, 'forbidden', 'TV stream host is not approved.');
   const range = c.req.header('range');
-  if (range && (range.length > 128 || !/^bytes=\\d*-\\d*$/.test(range.trim()))) {
+  if (range && (range.length > 128 || !/^bytes=\d*-\d*$/.test(range.trim()))) {
     return jsonError(400, 'bad_request', 'Only a single valid byte range is supported.');
   }
   try {
