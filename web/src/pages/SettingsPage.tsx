@@ -383,7 +383,7 @@ function TvPlaylistSection() {
           Add
         </button>
       </form>
-      <p className="mt-2 text-[11.5px] text-fg-subtle">Only add playlists you own or are licensed to use. Channel listing requires exact TV_ALLOWED_HOSTS and TV_STREAM_ALLOWED_HOSTS settings. TV playback is not migrated yet.</p>
+      <p className="mt-2 text-[11.5px] text-fg-subtle">Only add playlists you own or are licensed to use. Channel listing requires exact TV_ALLOWED_HOSTS and TV_STREAM_ALLOWED_HOSTS settings. TV channel playback is not connected to the frontend player yet.</p>
       <button type="button" onClick={() => void previewChannels()} disabled={loadingChannels || playlists.length === 0} className="mt-3 inline-flex items-center gap-2 rounded-full border border-border-default px-3.5 py-2 text-[12px] font-medium text-fg-muted transition hover:border-accent hover:text-accent disabled:opacity-40">
         {loadingChannels ? <Spinner className="size-3" /> : null}
         Preview approved channels
