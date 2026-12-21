@@ -770,8 +770,8 @@ describe('NovaFlix Worker API', () => {
     });
     expect(response.status).toBe(200);
     const manifest = await response.text();
-    expect(manifest).toContain('/api/tv/stream?url=https%3A%2F%2Fstreams.example.org%2Flive%2Fkey.bin%3Ftoken%3Dabc');
-    expect(manifest).toContain('/api/tv/stream?url=https%3A%2F%2Fstreams.example.org%2Flive%2Fsegment-1.ts%3Ftoken%3Dabc');
+    expect(manifest).toMatch(/\/api\/tv\/stream\?url=https%3A%2F%2Fstreams\.example\.org%2Flive%2Fkey\.bin%3Ftoken%3Dabc&session=[A-Za-z0-9_.-]+/);
+    expect(manifest).toMatch(/\/api\/tv\/stream\?url=https%3A%2F%2Fstreams\.example\.org%2Flive%2Fsegment-1\.ts%3Ftoken%3Dabc&session=[A-Za-z0-9_.-]+/);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(upstream).toHaveBeenCalledOnce();
     expect((upstream.mock.calls[0]?.[1] as RequestInit).redirect).toBe('manual');
