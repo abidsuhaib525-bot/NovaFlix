@@ -100,6 +100,12 @@ export function SettingsPage() {
               tone="danger"
             />
             <Toggle
+              label="TV"
+              hint="Allow configured owner-approved TV playlists to be browsed and played."
+              checked={draft.tv_enabled}
+              onChange={(value) => patch('tv_enabled', value)}
+            />
+            <Toggle
               label="Addons"
               hint="Allow external addon manifests to add catalogues."
               checked={draft.addons_enabled}
