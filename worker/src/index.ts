@@ -968,6 +968,13 @@ app.get('/api/tv/channels', async (c) => {
 });
 const MAX_TV_MANIFEST_BYTES = 2 * 1024 * 1024;
 
+function resolveTvManifestReference(baseUrl: URL, reference: string): URL {
+  const resolved = resolveTvManifestReference(baseUrl, reference);
+  const absolute = /^[a-z][a-z0-9+.-]*:/i.test(reference) || reference.startsWith('//');
+  if (!absolute && !reference.includes('?') && baseUrl.search) resolved.search = baseUrl.search;
+  return resolved;
+}
+
 function rewriteTvManifest(source: string, baseUrl: URL, env: Env): string | null {
   const output: string[] = [];
   const proxyUrl = (url: URL) => '/api/tv/stream?url=' + encodeURIComponent(url.toString());
@@ -988,7 +995,7 @@ function rewriteTvManifest(source: string, baseUrl: URL, env: Env): string | nul
       continue;
     }
     try {
-      const resolved = new URL(line, baseUrl);
+      const resolved = resolveTvManifestReference(baseUrl, line);
       if (!isApprovedTvStreamUrl(resolved.toString(), env)) return null;
       output.push(proxyUrl(resolved));
     } catch { return null; }
