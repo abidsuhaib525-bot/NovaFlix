@@ -616,6 +616,8 @@ describe('NovaFlix Worker API', () => {
       'https://streams.example.org/music/index.m3u8',
       '#EXTINF:-1 group-title="Unapproved",Hidden One',
       'https://unapproved.example.org/hidden/index.m3u8',
+      '#EXTINF:-1 group-title="Adult",Adult Channel',
+      'https://streams.example.org/adult/index.m3u8',
       '#EXTINF:-1,Unsafe',
       'file:///etc/passwd',
     ].join('\n'), { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } }));
