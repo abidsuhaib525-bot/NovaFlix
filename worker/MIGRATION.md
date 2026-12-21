@@ -67,6 +67,7 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 - `NOVAFLIX_KV`: optional temporary compatibility fallback; do not rely on it for concurrent production writes.
 - `TV_ALLOWED_HOSTS`: comma-separated exact hostnames approved by the owner for TV playlist-file fetches. No wildcard or suffix matching is used; redirects are rejected.
 - `TV_STREAM_ALLOWED_HOSTS`: comma-separated exact hostnames approved by the owner for channel URLs returned from those playlists. Channels outside this allowlist are discarded.
+- `TV_SESSION_SECRET`: a 32+ character Worker secret used to sign 30-minute channel-scoped playback tokens. The proxy rejects requests without a valid token and confines HLS references to the channel's directory path.
 - `DRAMACHI_AUTHORIZED`: set to literal `true` only after confirming the source is authorized; otherwise Dramachi search/details stay disabled.
 - `DRAMACHI_API_URL`: optional HTTPS API origin for the Dramachi adapter.
 - `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
