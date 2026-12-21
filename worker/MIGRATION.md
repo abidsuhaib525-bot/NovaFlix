@@ -84,6 +84,14 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       CircleFTP/DhakaFlix, and Stremio addon management.
 - [ ] Port catalog aggregation, search for remaining providers, suggestions,
       homepage catalog rails, details, streams, resolutions, and subtitle selection.
+      The Rust homepage implementation currently obtains catalogue items and
+      ranking metrics from the MovieBox homepage response. Browse rails are
+      derived by pooling tabs and sorting the returned `trending`, `rating`,
+      `recent_rating`, and `popularity` metrics; they are not independent
+      upstream feeds. Do not port this source unless its use is confirmed as
+      authorized. A replacement source must provide an approved catalogue API
+      and real ranking fields (or the rails must be redesigned without claiming
+      unsupported rankings).
 - [x] Port static homepage tab metadata and browse preset definitions.
 - [ ] Port playback session creation and secure proxying of HLS/DASH manifests,
       segments, byte ranges, and subtitles. Preserve the existing host/session
