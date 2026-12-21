@@ -531,7 +531,7 @@ describe('NovaFlix Worker API', () => {
     }, { NOVAFLIX_DB: db });
     expect(response.status).toBe(200);
     expect(statements).toHaveLength(1);
-    expect(statements[0]?.sql).toContain("setting_key = 'tv'");
+    expect(statements[0]?.sql).toContain("VALUES ('tv', ?)");
     expect(statements[0]?.values[0]).toContain('licensed.example.org');
   });
 
