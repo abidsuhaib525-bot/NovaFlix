@@ -489,9 +489,17 @@ app.post('/api/history', async (c) => {
     const item: unknown = await c.req.json();
     if (!item || typeof item !== 'object') return jsonError(400, 'bad_request', 'History item must be a JSON object.');
     const row = item as Record<string, unknown>;
-    if (typeof row.provider !== 'string' || typeof row.subject_id !== 'string' || !row.provider || !row.subject_id) {
-      return jsonError(400, 'bad_request', 'provider and subject_id are required.');
+    if (typeof row.provider !== 'string' || !row.provider.trim() || row.provider.length > 64 ||
+        typeof row.subject_id !== 'string' || !row.subject_id.trim() || row.subject_id.length > 512) {
+      return jsonError(400, 'bad_request', 'provider and subject_id are required and must be within their length limits.');
     }
+    const season = Number(row.season ?? 0);
+    const episode = Number(row.episode ?? 0);
+    if (!Number.isInteger(season) || season < 0 || !Number.isInteger(episode) || episode < 0) {
+      return jsonError(400, 'bad_request', 'season and episode must be non-negative whole numbers.');
+    }
+    row.season = season;
+    row.episode = episode;
     if (c.env.NOVAFLIX_DB) await upsertD1History(c.env.NOVAFLIX_DB, row);
     else {
       const kv = requireStore(c.env);
@@ -500,7 +508,10 @@ app.post('/api/history', async (c) => {
       await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => identity(x) !== identity(row))]);
     }
     return c.json(ack());
-  } catch { return storeUnavailable(); }
+  } catch (error) {
+    if (error instanceof SyntaxError) return jsonError(400, 'bad_request', 'Request body must contain valid JSON.');
+    return storeUnavailable();
+  }
 });
 
 async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>, completed = false) {
@@ -582,11 +593,17 @@ app.post('/api/favorites', async (c) => {
     const item: unknown = await c.req.json();
     if (!item || typeof item !== 'object') return jsonError(400, 'bad_request', 'Favorite item must be a JSON object.');
     const row = item as Record<string, unknown>;
-    if (typeof row.provider !== 'string' || typeof row.subject_id !== 'string' || !row.provider || !row.subject_id) {
-      return jsonError(400, 'bad_request', 'provider and subject_id are required.');
+    if (typeof row.provider !== 'string' || !row.provider.trim() || row.provider.length > 64 ||
+        typeof row.subject_id !== 'string' || !row.subject_id.trim() || row.subject_id.length > 512) {
+      return jsonError(400, 'bad_request', 'provider and subject_id are required and must be within their length limits.');
     }
-    row.stype = Number(row.stype ?? 1);
-    row.added_at = Number(row.added_at ?? Math.floor(Date.now() / 1000));
+    const stype = Number(row.stype ?? 1);
+    const addedAt = Number(row.added_at ?? Math.floor(Date.now() / 1000));
+    if (![1, 2].includes(stype) || !Number.isSafeInteger(addedAt) || addedAt < 0) {
+      return jsonError(400, 'bad_request', 'stype must be 1 or 2 and added_at must be a non-negative whole number.');
+    }
+    row.stype = stype;
+    row.added_at = addedAt;
     if (c.env.NOVAFLIX_DB) return c.json({ favorite: await toggleD1Favorite(c.env.NOVAFLIX_DB, row) });
     const kv = requireStore(c.env);
     const rows = await readArray<Record<string, unknown>>(kv, 'favorites:v1');
@@ -595,7 +612,10 @@ app.post('/api/favorites', async (c) => {
       ? rows.filter((x) => !(x.provider === row.provider && x.subject_id === row.subject_id && Number(x.stype ?? 1) === row.stype))
       : [row, ...rows]);
     return c.json({ favorite: !exists });
-  } catch { return storeUnavailable(); }
+  } catch (error) {
+    if (error instanceof SyntaxError) return jsonError(400, 'bad_request', 'Request body must contain valid JSON.');
+    return storeUnavailable();
+  }
 });
 app.delete('/api/favorites', async (c) => {
   try {
