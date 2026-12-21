@@ -193,10 +193,10 @@ app.get('/api/providers', async (c) => {
       dramachi: 'dramachi_enabled', bdix_circleftp: 'bdix_circleftp_enabled',
       bdix_dhakaflix: 'bdix_dhakaflix_enabled', addons: 'addons_enabled',
     };
-    return c.json(PROVIDERS.map((provider) => ({
-      ...provider,
-      enabled: settings[enabledKey[provider.kind]] === true,
-    })));
+    return c.json(PROVIDERS.map((provider) => {
+      const key = enabledKey[provider.kind];
+      return { ...provider, enabled: key ? settings[key] === true : false };
+    }));
   } catch { return storeUnavailable(); }
 });
 
@@ -378,7 +378,7 @@ app.put('/api/settings', async (c) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return jsonError(400, 'bad_request', 'Settings must be a JSON object.');
     }
-    const merged = { ...DEFAULT_SETTINGS, ...value as Record<string, unknown> };
+    const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...value as Record<string, unknown> };
     if (typeof merged.active_provider !== 'string' || typeof merged.active_theme !== 'string' ||
         !['moviebox', 'fourkhdhub', 'dramachi', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(merged.active_provider)) {
       return jsonError(400, 'bad_request', 'active_provider or active_theme is invalid.');
