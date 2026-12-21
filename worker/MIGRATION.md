@@ -72,7 +72,7 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 - `CF_ACCESS_ISSUER` and `CF_ACCESS_AUD`: Cloudflare Access issuer and application audience.
 - `CF_ACCESS_ALLOWED_EMAILS`: comma-separated owner email allowlist. Protected API requests fail closed if it is missing.
 
-Adapter availability is an implementation status, not a licensing determination. The existing Dramachi search/details adapter has not been independently verified as an authorized catalogue source; the owner must confirm its rights and applicable terms before production use. No Dramachi stream resolver or download integration is enabled. The Worker reports only adapters actually available in this migration as enabled. Legacy settings that mark unported adapters (MovieBox, 4KHDHub, BDIX, or addons) as enabled are normalized to disabled, and an unavailable active provider falls back to Dramachi. Settings updates and provider-toggle requests reject attempts to enable adapters that are not migrated.
+Adapter availability is not a licensing determination. The existing Dramachi search/details adapter has not been independently verified as an authorized catalogue source; it is disabled by default and requires the owner to set `DRAMACHI_AUTHORIZED=true` after confirming the rights and applicable terms. No Dramachi stream resolver or download integration is enabled. The Worker reports only adapters actually available in this migration as enabled. Legacy settings that mark unported adapters (MovieBox, 4KHDHub, BDIX, or addons) as enabled are normalized to disabled, and an unavailable active provider falls back to Dramachi. Settings updates and provider-toggle requests reject attempts to enable adapters that are not migrated.
 
 D1 is the preferred backend. History upserts use a composite identity and favourite toggles use one atomic SQL upsert, avoiding the lost-update behaviour of KV read/modify/write. The KV fallback remains for compatibility and is not suitable for concurrent production writes. The original Rust application has no account system and uses local single-user storage. The Worker must not imply multi-user support. Before public exposure, first put a verified Cloudflare Access identity gate in front of the single-owner app. Multi-user accounts require a separately designed identity model, a user_id column/key on every persisted record, ownership-scoped queries, and a data migration; do not treat an email header or an unverified Access header as authentication.
 
@@ -80,8 +80,8 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 
 - [x] Add D1 schema and transactional history/favourite persistence primitives.
 - [x] Implement history progress and mark-watched endpoints on the Worker.
-- [x] Port the Dramachi search request and map its results to the shared catalog contract.
-- [x] Port Dramachi title metadata, language variants, and season episode listings.
+- [x] Port the Dramachi search request and map its results to the shared catalog contract; keep it disabled until `DRAMACHI_AUTHORIZED=true` is explicitly configured.
+- [x] Port Dramachi title metadata, language variants, and season episode listings; enforce the same explicit authorization gate.
 - [ ] Port remaining provider clients: MovieBox signing/session flow, 4KHDHub
       parsers and mirror resolution, BDIX
       CircleFTP/DhakaFlix, and Stremio addon management.
