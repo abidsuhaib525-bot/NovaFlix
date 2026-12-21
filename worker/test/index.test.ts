@@ -208,7 +208,10 @@ describe('NovaFlix Worker API', () => {
     const before = await app.request('/api/providers', {}, env);
     expect(before.status).toBe(200);
     const providers = await before.json() as Array<{ kind: string; enabled: boolean; available: boolean }>;
-    expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: true, available: true });
+    expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: true, available: false });
+    expect(providers.find((item) => item.kind === 'dramachi')).toMatchObject({ enabled: true, available: true });
+    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: true, available: false });
+    expect(providers.find((item) => item.kind === 'addons')).toMatchObject({ enabled: false, available: false });
     expect(providers.find((item) => item.kind === 'bdix_circleftp')).toMatchObject({ enabled: false, available: false });
 
     const changed = await app.request('/api/providers/enabled', {
