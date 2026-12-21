@@ -49,6 +49,18 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('returns an empty suggestion list for a blank query', async () => {
+    const response = await request('/api/search/suggest?q=%20%20');
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([]);
+  });
+
+  it('does not claim provider-backed suggestions are implemented', async () => {
+    const response = await request('/api/search/suggest?q=example');
+    expect(response.status).toBe(501);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'unavailable' });
+  });
+
   it('returns the safe homepage tab contract without exposing mature tabs', async () => {
     const response = await request('/api/homepage/tabs');
     expect(response.status).toBe(200);
