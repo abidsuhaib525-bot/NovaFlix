@@ -65,6 +65,7 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 - `NOVAFLIX_DB`: D1 database binding. Apply `worker/migrations/0001_initial.sql` using Wrangler migrations.
 - `NOVAFLIX_KV`: optional temporary compatibility fallback; do not rely on it for concurrent production writes.
 - `TV_ALLOWED_HOSTS`: comma-separated exact hostnames approved by the owner for TV playlist-file fetches. No wildcard or suffix matching is used; redirects are rejected.
+- `TV_STREAM_ALLOWED_HOSTS`: comma-separated exact hostnames approved by the owner for channel URLs returned from those playlists. Channels outside this allowlist are discarded.
 - `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
 - `MEDIA_WORKER_TOKEN`: secret used to authenticate to that service.
 - `CF_ACCESS_ISSUER` and `CF_ACCESS_AUD`: Cloudflare Access issuer and application audience.
@@ -168,4 +169,4 @@ The Worker now supports owner-authenticated playlist configuration CRUD:
 - `DELETE /api/tv/playlists/:index` removes a configured entry.
 - Playlist settings use the D1 `app_settings` document (`setting_key = 'tv'`) or the temporary KV compatibility key `tv:v1`.
 
-These endpoints store configuration. Channel parsing and refresh now fetch only HTTPS playlist files whose exact hostnames appear in `TV_ALLOWED_HOSTS`; redirects are rejected, requests time out, response bodies are capped at 15 MiB, malformed stream URLs are discarded, and duplicate channel stream URLs are removed. Owners must add only sources they own or are licensed to use. The Worker does not fetch channel stream URLs or proxy HLS segments yet. No default public playlist catalogue is seeded by the Worker.
+These endpoints store configuration. Channel parsing and refresh now fetch only HTTPS playlist files whose exact hostnames appear in `TV_ALLOWED_HOSTS`; redirects are rejected, requests time out, and response bodies are capped at 15 MiB. Returned channel URLs must independently use HTTPS and match an exact hostname in `TV_STREAM_ALLOWED_HOSTS`; malformed or unapproved stream URLs are discarded, and duplicate channel stream URLs are removed. Owners must add only sources they own or are licensed to use. The Worker does not fetch channel stream URLs or proxy HLS segments yet. No default public playlist catalogue is seeded by the Worker.
