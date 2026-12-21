@@ -16,7 +16,7 @@ const request = (input: RequestInfo | URL, init?: RequestInit, env?: object) => 
 
 describe('NovaFlix Worker API', () => {
   it('exposes a health endpoint without requiring optional bindings', async () => {
-    const response = await request('/api/health');
+    const response = await app.request('/api/health', {}, {});
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       status: 'ok',
