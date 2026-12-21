@@ -35,12 +35,14 @@ export async function verifyCloudflareAccessJwt(
 ): Promise<AccessClaims> {
   const parts = token.split('.');
   if (parts.length !== 3 || !issuer || !audience) throw new Error('Invalid Access token');
+  const issuerUrl = new URL(issuer);
+  if (issuerUrl.protocol !== 'https:' || issuerUrl.username || issuerUrl.password) throw new Error('Cloudflare Access issuer must be a trusted HTTPS URL');
   const header = decodeJsonPart(parts[0]!);
   const payload = decodeJsonPart(parts[1]!);
   if (header.alg !== 'RS256' || typeof header.kid !== 'string') throw new Error('Unsupported JWT algorithm');
 
-  const jwksUrl = new URL('/cdn-cgi/access/certs', issuer);
-  const jwksResponse = await fetcher(jwksUrl.toString(), { headers: { accept: 'application/json' } });
+  const jwksUrl = new URL('/cdn-cgi/access/certs', issuerUrl);
+  const jwksResponse = await fetcher(jwksUrl.toString(), { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
   if (!jwksResponse.ok) throw new Error('Unable to retrieve Access signing keys');
   const jwks = await jwksResponse.json() as JwksResponse;
   const jwk = jwks.keys?.find((key) => key.kid === header.kid && key.kty === 'RSA' && key.alg === 'RS256');
