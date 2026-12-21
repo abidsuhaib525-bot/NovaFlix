@@ -6,7 +6,8 @@ export interface AccessClaims {
   email?: string;
 }
 
-interface JwksResponse { keys?: JsonWebKey[]; }
+interface AccessJwk extends JsonWebKey { kid?: string; alg?: string; }
+interface JwksResponse { keys?: AccessJwk[]; }
 
 function decodeBase64Url(value: string): Uint8Array {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
@@ -47,8 +48,8 @@ export async function verifyCloudflareAccessJwt(
   const validSignature = await crypto.subtle.verify(
     'RSASSA-PKCS1-v1_5',
     key,
-    decodeBase64Url(parts[2]!),
-    new TextEncoder().encode(parts[0] + '.' + parts[1]),
+    decodeBase64Url(parts[2]!).buffer as ArrayBuffer,
+    new TextEncoder().encode(parts[0] + '.' + parts[1]).buffer as ArrayBuffer,
   );
   if (!validSignature) throw new Error('Invalid Access signature');
 
