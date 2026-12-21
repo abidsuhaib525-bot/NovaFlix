@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { verifyCloudflareAccessJwt } from '../src/access';
+import { isAccessEmailAllowed, verifyCloudflareAccessJwt } from '../src/access';
 
 const issuer = 'https://example.cloudflareaccess.com';
 const audience = 'novaflix-test-audience';
@@ -30,6 +30,13 @@ async function signedToken(claims: Record<string, unknown>) {
 }
 
 describe('Cloudflare Access JWT verification', () => {
+  it('matches owner emails case-insensitively and rejects missing or unlisted identities', () => {
+    expect(isAccessEmailAllowed('Owner@Example.com', ['owner@example.com'])).toBe(true);
+    expect(isAccessEmailAllowed('other@example.com', ['owner@example.com'])).toBe(false);
+    expect(isAccessEmailAllowed(undefined, ['owner@example.com'])).toBe(false);
+    expect(isAccessEmailAllowed('owner@example.com', [])).toBe(false);
+  });
+
   it('accepts a correctly signed token with the expected issuer and audience', async () => {
     const now = Math.floor(Date.now() / 1000);
     const { token, fetcher } = await signedToken({
