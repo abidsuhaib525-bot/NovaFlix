@@ -24,6 +24,7 @@ interface Env {
   NOVAFLIX_KV?: KVNamespaceLike;
   MEDIA_WORKER_URL?: string;
   MEDIA_WORKER_TOKEN?: string;
+  APP_ORIGIN?: string;
 }
 
 type Variables = { requestId: string };
@@ -115,7 +116,9 @@ function notImplemented(feature: string) {
 }
 
 app.use('/api/*', cors({
-  origin: '*',
+  // Same-origin requests need no CORS. For split deployments, explicitly set
+  // APP_ORIGIN to the one trusted frontend origin instead of allowing every site.
+  origin: (origin, c) => c.env.APP_ORIGIN && origin === c.env.APP_ORIGIN ? origin : '',
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'Range'],
   exposeHeaders: ['Content-Length', 'Content-Range', 'Accept-Ranges', 'Content-Type'],
@@ -138,9 +141,88 @@ app.get('/api/health', (c) => c.json({
 // Provider scraping, catalog aggregation, and stream resolution are deliberately
 // not faked. They depend on the Rust provider implementations and need dedicated
 // ports/adapters before these routes can return production data.
-app.get('/api/providers', () => notImplemented('Provider discovery'));
-app.post('/api/providers/enabled', () => notImplemented('Provider configuration'));
-app.post('/api/providers/bdix/probe', () => notImplemented('BDIX probing'));
+const PROVIDERS = [
+  { kind: 'moviebox', label: 'MovieBox', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: true } },
+  { kind: 'fourkhdhub', label: '4KHDHub', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
+  { kind: 'dramachi', label: 'Dramachi', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
+  { kind: 'bdix_circleftp', label: 'CircleFTP (BDIX)', available: false, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
+  { kind: 'bdix_dhakaflix', label: 'DhakaFlix (BDIX)', available: false, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
+  { kind: 'addons', label: 'Addons', available: true, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: false } },
+] as const;
+
+const DEFAULT_SETTINGS = {
+  active_provider: 'moviebox',
+  active_theme: '',
+  moviebox_enabled: true,
+  fourkhdhub_enabled: true,
+  dramachi_enabled: true,
+  bdix_circleftp_enabled: false,
+  bdix_dhakaflix_enabled: false,
+  streaming_enabled: true,
+  mature_content_enabled: false,
+  tv_enabled: true,
+  addons_enabled: false,
+  download_dir: null,
+  default_quality: null,
+  autoplay_next_episode: true,
+};
+
+async function readSettings(env: Env): Promise<Record<string, unknown>> {
+  if (env.NOVAFLIX_DB) {
+    const row = await env.NOVAFLIX_DB.prepare("SELECT payload_json FROM app_settings WHERE setting_key = 'web'").first<{ payload_json: string }>();
+    return row ? { ...DEFAULT_SETTINGS, ...JSON.parse(row.payload_json) } : { ...DEFAULT_SETTINGS };
+  }
+  const raw = await requireStore(env).get('settings:v1');
+  return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : { ...DEFAULT_SETTINGS };
+}
+
+async function writeSettings(env: Env, value: Record<string, unknown>): Promise<void> {
+  if (env.NOVAFLIX_DB) {
+    await env.NOVAFLIX_DB.prepare(`INSERT INTO app_settings (setting_key, payload_json) VALUES ('web', ?)
+      ON CONFLICT(setting_key) DO UPDATE SET payload_json = excluded.payload_json`).bind(JSON.stringify(value)).run();
+  } else {
+    await requireStore(env).put('settings:v1', JSON.stringify(value));
+  }
+}
+
+app.get('/api/providers', async (c) => {
+  try {
+    const settings = await readSettings(c.env);
+    const enabledKey: Record<string, string> = {
+      moviebox: 'moviebox_enabled', fourkhdhub: 'fourkhdhub_enabled',
+      dramachi: 'dramachi_enabled', bdix_circleftp: 'bdix_circleftp_enabled',
+      bdix_dhakaflix: 'bdix_dhakaflix_enabled', addons: 'addons_enabled',
+    };
+    return c.json(PROVIDERS.map((provider) => ({
+      ...provider,
+      enabled: settings[enabledKey[provider.kind]] === true,
+    })));
+  } catch { return storeUnavailable(); }
+});
+
+app.post('/api/providers/enabled', async (c) => {
+  try {
+    const body = await c.req.json<{ kind?: string; enabled?: boolean }>();
+    const enabledKey: Record<string, string> = {
+      moviebox: 'moviebox_enabled', fourkhdhub: 'fourkhdhub_enabled',
+      dramachi: 'dramachi_enabled', bdix_circleftp: 'bdix_circleftp_enabled',
+      bdix_dhakaflix: 'bdix_dhakaflix_enabled', addons: 'addons_enabled',
+    };
+    const key = typeof body.kind === 'string' ? enabledKey[body.kind] : undefined;
+    if (!key || typeof body.enabled !== 'boolean') return jsonError(400, 'bad_request', 'kind must name a supported provider and enabled must be boolean.');
+    const settings = await readSettings(c.env);
+    settings[key] = body.enabled;
+    await writeSettings(c.env, settings);
+    return c.json(ack());
+  } catch (error) {
+    if (error instanceof SyntaxError) return jsonError(400, 'bad_request', 'Request body must contain valid JSON.');
+    return storeUnavailable();
+  }
+});
+
+// Cloudflare Workers cannot reach private BDIX networks on an end-user ISP.
+// Report them unavailable instead of pretending a probe succeeded.
+app.post('/api/providers/bdix/probe', (c) => c.json({ circleftp: false, dhakaflix: false }));
 app.get('/api/search', () => notImplemented('Search'));
 app.get('/api/search/suggest', () => notImplemented('Search suggestions'));
 app.get('/api/homepage', () => notImplemented('Homepage catalog'));
@@ -287,14 +369,8 @@ app.delete('/api/favorites', async (c) => {
 // Settings are persisted as a single document. The UI can migrate before the
 // provider-specific settings schema has been fully ported.
 app.get('/api/settings', async (c) => {
-  try {
-    if (c.env.NOVAFLIX_DB) {
-      const row = await c.env.NOVAFLIX_DB.prepare("SELECT payload_json FROM app_settings WHERE setting_key = 'web'").first<{ payload_json: string }>();
-      return c.json(row ? JSON.parse(row.payload_json) : {});
-    }
-    const raw = await requireStore(c.env).get('settings:v1');
-    return c.json(raw ? JSON.parse(raw) : {});
-  } catch { return storeUnavailable(); }
+  try { return c.json(await readSettings(c.env)); }
+  catch { return storeUnavailable(); }
 });
 app.put('/api/settings', async (c) => {
   try {
@@ -302,14 +378,20 @@ app.put('/api/settings', async (c) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return jsonError(400, 'bad_request', 'Settings must be a JSON object.');
     }
-    if (c.env.NOVAFLIX_DB) {
-      await c.env.NOVAFLIX_DB.prepare(`INSERT INTO app_settings (setting_key, payload_json) VALUES ('web', ?)
-        ON CONFLICT(setting_key) DO UPDATE SET payload_json = excluded.payload_json`).bind(JSON.stringify(value)).run();
-    } else {
-      await requireStore(c.env).put('settings:v1', JSON.stringify(value));
+    const merged = { ...DEFAULT_SETTINGS, ...value as Record<string, unknown> };
+    if (typeof merged.active_provider !== 'string' || typeof merged.active_theme !== 'string' ||
+        !['moviebox', 'fourkhdhub', 'dramachi', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(merged.active_provider)) {
+      return jsonError(400, 'bad_request', 'active_provider or active_theme is invalid.');
     }
-    return c.json(value);
-  } catch { return storeUnavailable(); }
+    for (const key of ['moviebox_enabled','fourkhdhub_enabled','dramachi_enabled','bdix_circleftp_enabled','bdix_dhakaflix_enabled','streaming_enabled','mature_content_enabled','tv_enabled','addons_enabled','autoplay_next_episode']) {
+      if (typeof merged[key] !== 'boolean') return jsonError(400, 'bad_request', `${key} must be boolean.`);
+    }
+    await writeSettings(c.env, merged);
+    return c.json(merged);
+  } catch (error) {
+    if (error instanceof SyntaxError) return jsonError(400, 'bad_request', 'Request body must contain valid JSON.');
+    return storeUnavailable();
+  }
 });
 app.post('/api/cache/clear', () => notImplemented('Provider and poster cache invalidation'));
 
