@@ -11,7 +11,7 @@ The Worker currently provides:
 - Hono + TypeScript entrypoint using the Cloudflare Workers runtime.
 - API CORS and JSON error responses matching the existing
   `{ "error": string, "kind": string }` contract.
-- Health endpoint with binding diagnostics.
+- Health endpoint with binding diagnostics (public for uptime checks).\n- Verified Cloudflare Access JWT middleware on all other `/api/*` routes. It validates RS256 signatures against the Access JWKS endpoint, then checks issuer, audience, expiration, not-before, and issue-time claims. Missing configuration fails closed with HTTP 503; missing or invalid assertions return HTTP 401.
 - SPA asset fallback through the Workers static-assets binding.
 - D1-backed history, favourites, and settings endpoints, with KV retained only as a temporary compatibility fallback.
 - Request validation for history/favourite identities, episode numbers, favourite media types, timestamps, and settings fields; malformed JSON is reported as HTTP 400.
@@ -92,7 +92,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       types; do not treat the current scaffold tests as feature-parity tests.
 - [ ] Run the Worker locally, run typecheck/tests, build the SPA, and validate
       browser playback and downloads against real provider responses.
-- [ ] Add a verified Cloudflare Access JWT gate for the single-owner Worker before any public exposure; fail closed when issuer/audience configuration is missing.
+- [x] Add a verified Cloudflare Access JWT gate for the single-owner Worker; fail closed when issuer/audience configuration is missing.\n- [ ] Configure a Cloudflare Access application and owner-only allow policy, then supply its issuer and audience in Worker secrets/vars before exposure. The Worker verifies the JWT; the Access policy must still restrict who Cloudflare admits.
 - [ ] If multi-user accounts are required, design account lifecycle and user_id ownership across D1/KV before implementing tenant-scoped reads/writes; the original Rust app has no such contract.
 - [ ] Configure production bindings, secrets, custom domain, and deployment. This requires the owner's Cloudflare account and database/service resources; no credentials should be committed.
 - [ ] Keep Docker/Rust deployment available as rollback until parity is signed off.
