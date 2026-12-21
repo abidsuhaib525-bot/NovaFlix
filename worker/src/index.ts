@@ -780,10 +780,14 @@ app.put('/api/settings', async (c) => {
       return jsonError(400, 'bad_request', 'Settings must be a JSON object.');
     }
     const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...value as Record<string, unknown> };
+    const runtimeProviders = providersFor(c.env);
+    const activeProviderAvailable = runtimeProviders.some((provider) => provider.kind === merged.active_provider && provider.available);
+    const noProviderAvailable = runtimeProviders.every((provider) => !provider.available);
+    const disabledPlaceholder = noProviderAvailable && merged.active_provider === 'dramachi' && merged.dramachi_enabled === false;
     if (typeof merged.active_provider !== 'string' || typeof merged.active_theme !== 'string' ||
         merged.active_theme.length > 64 ||
         !['moviebox', 'fourkhdhub', 'dramachi', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(merged.active_provider) ||
-        !providersFor(c.env).some((provider) => provider.kind === merged.active_provider && provider.available)) {
+        (!activeProviderAvailable && !disabledPlaceholder)) {
       return jsonError(400, 'bad_request', 'active_provider or active_theme is invalid.');
     }
     for (const key of ['moviebox_enabled','fourkhdhub_enabled','dramachi_enabled','bdix_circleftp_enabled','bdix_dhakaflix_enabled','streaming_enabled','mature_content_enabled','tv_enabled','addons_enabled','autoplay_next_episode']) {
