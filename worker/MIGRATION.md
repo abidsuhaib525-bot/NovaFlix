@@ -1,0 +1,112 @@
+# NovaFlix Hono / Cloudflare Workers migration
+
+## Current status
+
+This directory is a parallel Worker implementation. The original Rust/Axum
+backend and Docker deployment files are intentionally retained on this branch
+until feature parity and deployment checks are complete.
+
+The Worker currently provides:
+
+- Hono + TypeScript entrypoint using the Cloudflare Workers runtime.
+- API CORS and JSON error responses matching the existing
+  `{ "error": string, "kind": string }` contract.
+- Health endpoint with binding diagnostics.
+- SPA asset fallback through the Workers static-assets binding.
+- KV-backed first-pass history, favourites, and settings endpoints.
+- Explicit route registration for the existing API surface. Unported features
+  return HTTP 501 rather than fabricated empty data or fake success responses.
+
+## Runtime architecture
+
+```text
+Browser / React SPA
+       |
+       v
+Cloudflare Worker (Hono + TypeScript)
+  |       |          |
+  |       |          +-- KV (initial user settings/history/favourites)
+  |       |
+  |       +------------- external media worker (future, trusted service)
+  |
+  +--------------------- provider adapters (to be ported)
+```
+
+Cloudflare Workers cannot launch native `ffmpeg` or `yt-dlp` processes. Those
+features must not be emulated inside the Worker.
+
+### Media-processing replacement
+
+Use a separately deployed media-processing service for adaptive downloads and
+container remuxing. The Worker should authenticate to that service using a
+secret binding and send a narrowly scoped job payload. The media service should:
+
+1. Validate source URLs and allow only approved provider/CDN hosts.
+2. Fetch manifests and media using bounded timeouts and size limits.
+3. Run FFmpeg / yt-dlp in its own isolated runtime (container or managed job).
+4. Store output in object storage (R2 is a possible destination).
+5. Report job state and progress to the Worker through an authenticated API.
+6. Never accept arbitrary shell arguments or arbitrary user-supplied URLs.
+
+The browser playback proxy is a separate concern from server-side downloads.
+A Worker can proxy HTTP requests, but the current Rust proxy's session model,
+host allowlist, manifest rewriting, range semantics, subtitle handling, and
+cache behavior must be ported and tested before replacing it.
+
+## Required environment bindings
+
+Configure these in the Cloudflare Worker settings or Wrangler environment:
+
+- `NOVAFLIX_KV`: KV namespace binding for the initial JSON persistence.
+- `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
+- `MEDIA_WORKER_TOKEN`: secret used to authenticate to that service.
+
+The first KV implementation uses read/modify/write JSON documents. Cloudflare KV
+is eventually consistent and does not provide transactions. For concurrent
+multi-user history/favourites writes, replace it with D1 or a Durable Object
+before production.
+
+## Feature-port checklist
+
+- [ ] Port provider clients: MovieBox signing/session flow, 4KHDHub parsers,
+      DramaChi, BDIX CircleFTP/DhakaFlix, and Stremio addons.
+- [ ] Port catalog aggregation, search, suggestions, homepage rails, details,
+      streams, resolutions, and subtitle selection.
+- [ ] Port playback session creation and secure proxying of HLS/DASH manifests,
+      segments, byte ranges, and subtitles. Preserve the existing host/session
+      restrictions and rewrite relative manifest URLs correctly.
+- [ ] Port poster caching and settings/provider controls.
+- [ ] Port TV playlist parsing, channel normalization, and stream forwarding.
+- [ ] Replace the local download queue, resumable file writes, and SSE progress
+      with the external media-job service and R2-backed result delivery.
+- [ ] Implement pause/resume/cancel semantics in the media-job service.
+- [ ] Add contract tests against the existing Rust API fixtures and frontend
+      types; do not treat the current scaffold tests as feature-parity tests.
+- [ ] Run the Worker locally, run typecheck/tests, build the SPA, and validate
+      browser playback and downloads against real provider responses.
+- [ ] Configure production bindings, secrets, custom domain, and deployment.
+- [ ] Keep Docker/Rust deployment available as rollback until parity is signed off.
+
+## Local commands
+
+From this directory:
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run dev
+```
+
+Build the frontend before testing the combined Worker asset route:
+
+```sh
+cd ../web
+npm ci
+npm run build
+cd ../worker
+npm run dev
+```
+
+Do not delete the Rust backend or merge this branch until the checklist is
+completed and the replacement has passed real integration testing.
