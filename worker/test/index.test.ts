@@ -25,6 +25,7 @@ describe('NovaFlix Worker API', () => {
     const response = await app.request('/api/providers', {}, {
       CF_ACCESS_ISSUER: 'https://example.cloudflareaccess.com',
       CF_ACCESS_AUD: 'expected-audience',
+      CF_ACCESS_ALLOWED_EMAILS: 'owner@example.com',
     });
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toMatchObject({ kind: 'unauthorized' });
