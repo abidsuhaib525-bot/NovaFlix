@@ -7,7 +7,7 @@
  * trips -- and gives no way to notice that a save failed.
  */
 
-import { Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { PageHeading, SectionHeading, Spinner } from '@/components/common/StateBlocks';
@@ -122,6 +122,7 @@ export function SettingsPage() {
         />
 
         <StorageSection draft={draft} onPatch={patch} />
+        <TvPlaylistSection />
       </div>
     </div>
   );
@@ -303,6 +304,83 @@ function StorageSection({
         {clearing ? <Spinner className="size-3" /> : <Trash2 className="size-3.5" />}
         Clear cached catalogue
       </button>
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* TV playlists                                                                */
+
+function TvPlaylistSection() {
+  const [playlists, setPlaylists] = useState<string[]>([]);
+  const [source, setSource] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api.tvPlaylists().then((items) => {
+      if (active) setPlaylists(items);
+    }).catch((error) => {
+      if (active) notifyError(error);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const add = async () => {
+    if (!source.trim() || adding) return;
+    setAdding(true);
+    try {
+      setPlaylists(await api.addTvPlaylist(source.trim()));
+      setSource('');
+      useUiStore.getState().notify('success', 'TV playlist added');
+    } catch (error) { notifyError(error); }
+    finally { setAdding(false); }
+  };
+
+  const remove = async (index: number) => {
+    if (removing !== null) return;
+    setRemoving(index);
+    try {
+      setPlaylists(await api.removeTvPlaylist(index));
+      useUiStore.getState().notify('success', 'TV playlist removed');
+    } catch (error) { notifyError(error); }
+    finally { setRemoving(null); }
+  };
+
+  return (
+    <section className="min-w-0">
+      <SectionHeading id="heading-tv-playlists" title="TV playlists" subtitle="Manage owner-approved M3U playlist sources." />
+      <form onSubmit={(event) => { event.preventDefault(); void add(); }} className="flex gap-2">
+        <input
+          type="url"
+          value={source}
+          onChange={(event) => setSource(event.target.value)}
+          placeholder="https://example.com/playlist.m3u"
+          aria-label="TV playlist URL"
+          className="min-w-0 flex-1 rounded-card border border-border-default bg-bg-surface px-3.5 py-2.5 text-[13px] text-fg-default outline-none transition placeholder:text-fg-subtle focus:border-accent"
+        />
+        <button type="submit" disabled={!source.trim() || adding} className="inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[12.5px] font-semibold text-accent-contrast transition hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-40">
+          {adding ? <Spinner className="size-3" /> : <Plus className="size-3.5" />}
+          Add
+        </button>
+      </form>
+      <p className="mt-2 text-[11.5px] text-fg-subtle">Only add playlists you own or are licensed to use. Channel listing requires exact TV_ALLOWED_HOSTS and TV_STREAM_ALLOWED_HOSTS settings. TV playback is not migrated yet.</p>
+      <div className="mt-3 space-y-2">
+        {loading ? <div className="skeleton h-12 rounded-card" /> : playlists.length === 0 ? (
+          <p className="rounded-card border border-border-subtle px-4 py-3 text-[12px] text-fg-subtle">No TV playlists configured.</p>
+        ) : playlists.map((playlist, index) => (
+          <div key={playlist} className="flex items-center gap-3 rounded-card border border-border-subtle bg-bg-surface px-3.5 py-2.5">
+            <span className="min-w-0 flex-1 break-all text-[12px] text-fg-default">{playlist}</span>
+            <button type="button" onClick={() => void remove(index)} disabled={removing !== null} aria-label="Remove playlist" className="shrink-0 rounded-full p-2 text-fg-muted transition hover:bg-bg-raised hover:text-danger disabled:opacity-50">
+              {removing === index ? <Spinner className="size-3.5" /> : <Trash2 className="size-3.5" />}
+            </button>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }
