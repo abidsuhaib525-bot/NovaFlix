@@ -16,6 +16,7 @@ The Worker currently provides:
 - D1-backed history, favourites, and settings endpoints, with KV retained only as a temporary compatibility fallback.
 - Request validation for history/favourite identities, episode numbers, favourite media types, timestamps, and settings fields; malformed JSON is reported as HTTP 400.
 - Dramachi search through its JSON API, with pagination validation, normalized catalog items, and upstream error handling.
+- Static homepage tab and browse-preset contracts matching the Rust API; the adult-only tab is intentionally excluded.
 - Provider capability reporting now marks only implemented provider functionality as available; MovieBox, 4KHDHub, and addons remain unavailable until their adapters are ported.
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
@@ -79,7 +80,8 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       parsers and mirror resolution, BDIX
       CircleFTP/DhakaFlix, and Stremio addon management.
 - [ ] Port catalog aggregation, search for remaining providers, suggestions,
-      homepage rails, details, streams, resolutions, and subtitle selection.
+      homepage catalog rails, details, streams, resolutions, and subtitle selection.
+- [x] Port static homepage tab metadata and browse preset definitions.
 - [ ] Port playback session creation and secure proxying of HLS/DASH manifests,
       segments, byte ranges, and subtitles. Preserve the existing host/session
       restrictions and rewrite relative manifest URLs correctly.
@@ -94,7 +96,8 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       types; do not treat the current scaffold tests as feature-parity tests.
 - [ ] Run the Worker locally, run typecheck/tests, build the SPA, and validate
       browser playback and downloads against real provider responses.
-- [x] Add a verified Cloudflare Access JWT gate for the single-owner Worker; fail closed when issuer/audience configuration is missing.\n- [ ] Configure a Cloudflare Access application and owner-only allow policy, then supply its issuer and audience in Worker secrets/vars before exposure. The Worker verifies the JWT; the Access policy must still restrict who Cloudflare admits.
+- [x] Add a verified Cloudflare Access JWT gate for the single-owner Worker; fail closed when issuer/audience/owner allowlist configuration is missing.
+- [ ] Configure a Cloudflare Access application and owner-only allow policy, then supply its issuer and audience in Worker secrets/vars before exposure. The Worker verifies the JWT; the Access policy must still restrict who Cloudflare admits.
 - [ ] If multi-user accounts are required, design account lifecycle and user_id ownership across D1/KV before implementing tenant-scoped reads/writes; the original Rust app has no such contract.
 - [ ] Configure production bindings, secrets, custom domain, and deployment. This requires the owner's Cloudflare account and database/service resources; no credentials should be committed.
 - [ ] Keep Docker/Rust deployment available as rollback until parity is signed off.
