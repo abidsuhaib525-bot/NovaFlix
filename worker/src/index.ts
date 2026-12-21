@@ -135,7 +135,7 @@ function validatePlaylistSource(value: unknown): string | null {
   try {
     const url = new URL(source);
     const hostname = url.hostname.toLowerCase();
-    const isIpLiteral = hostname.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(hostname);
+    const isIpLiteral = hostname.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
     if (url.protocol !== 'https:' || !hostname || url.username || url.password || isIpLiteral) return null;
     if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') || hostname.endsWith('.internal') || hostname.endsWith('.home.arpa')) return null;
     return url.toString();
@@ -853,7 +853,7 @@ function approvedTvPlaylistUrl(raw: string, env: Env): URL | null {
     const url = new URL(raw);
     const allowedHosts = (env.TV_ALLOWED_HOSTS || '').split(',').map((host) => host.trim().toLowerCase()).filter(Boolean);
     const hostname = url.hostname.toLowerCase();
-    const isIpLiteral = hostname.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(hostname);
+    const isIpLiteral = hostname.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
     if (url.protocol !== 'https:' || url.username || url.password || url.port || isIpLiteral ||
         hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') ||
         hostname.endsWith('.internal') || hostname.endsWith('.home.arpa') || !allowedHosts.includes(hostname)) return null;
@@ -865,10 +865,10 @@ function parseM3uPlaylist(source: string): Array<{ id: string; tvg_id: string | 
   const channels: Array<{ id: string; tvg_id: string | null; name: string; logo: string; group: string; country: string | null; stream_url: string; url: string }> = [];
   let pending: { tvg_id: string | null; name: string; logo: string; group: string; country: string | null } | null = null;
   const attr = (line: string, key: string): string | null => {
-    const match = new RegExp('(?:^|\\\\s)' + key + '=["\\\\']([^"\\\\']*)["\\\\']', 'i').exec(line);
+    const match = new RegExp(key + '="([^"]*)"', 'i').exec(line);
     return match?.[1]?.trim() || null;
   };
-  for (const rawLine of source.split(/\\r?\\n/)) {
+  for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
     if (line.startsWith('#EXTINF:')) {
