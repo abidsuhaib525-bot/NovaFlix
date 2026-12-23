@@ -53,7 +53,7 @@ interface Env {
 type Variables = { requestId: string };
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-const jsonError = (status: 400 | 401 | 403 | 404 | 500 | 501 | 502 | 503, kind: string, error: string) =>
+const jsonError = (status: 400 | 401 | 403 | 404 | 413 | 500 | 501 | 502 | 503, kind: string, error: string) =>
   new Response(JSON.stringify({ error, kind }), {
     status,
     headers: { 'content-type': 'application/json; charset=utf-8' },
@@ -254,6 +254,50 @@ function storeUnavailable() {
 
 function notImplemented(feature: string) {
   return jsonError(501, 'unavailable', `${feature} is not migrated yet. See worker/MIGRATION.md for the remaining integration work.`);
+}
+
+const MAX_PLAYBACK_SESSION_BODY_BYTES = 256 * 1024;
+
+async function readBoundedJson(request: Request): Promise<
+  { ok: true; value: unknown } | { ok: false; tooLarge: boolean }
+> {
+  const declaredLength = request.headers.get('content-length');
+  if (declaredLength !== null) {
+    const size = Number(declaredLength);
+    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_PLAYBACK_SESSION_BODY_BYTES) {
+      return { ok: false, tooLarge: true };
+    }
+  }
+  if (!request.body) return { ok: false, tooLarge: false };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > MAX_PLAYBACK_SESSION_BODY_BYTES) {
+        await reader.cancel();
+        return { ok: false, tooLarge: true };
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch { /* best-effort cleanup */ }
+    return { ok: false, tooLarge: false };
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
+  } catch {
+    return { ok: false, tooLarge: false };
+  }
 }
 
 function createPlaybackSessionId(): string {
@@ -957,10 +1001,13 @@ app.post('/api/playback/session', async (c) => {
   if (!c.env.PLAYBACK_SESSIONS || !(c.env.PLAYBACK_ALLOWED_HOSTS || '').trim()) {
     return jsonError(503, 'unavailable', 'Playback Durable Object binding and owner-approved host allowlist must be configured.');
   }
-  let input: unknown;
-  try { input = await c.req.json(); } catch {
-    return jsonError(400, 'bad_request', 'Request body must be valid JSON.');
+  const parsedBody = await readBoundedJson(c.req.raw);
+  if (!parsedBody.ok) {
+    return parsedBody.tooLarge
+      ? jsonError(413, 'bad_request', 'Playback session request body exceeds the 256 KiB limit.')
+      : jsonError(400, 'bad_request', 'Request body must be valid JSON.');
   }
+  const input = parsedBody.value;
   if (!isRecord(input)) return jsonError(400, 'bad_request', 'Playback session body must be a JSON object.');
 
   const sessionId = createPlaybackSessionId();
