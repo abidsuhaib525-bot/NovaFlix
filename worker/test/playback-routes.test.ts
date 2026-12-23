@@ -185,6 +185,42 @@ describe('generic playback routes', () => {
     expect(textBody).toContain('/sub/https%3A%2F%2Fcaptions.example.net%2Fen.vtt');
   });
 
+  it('caches bounded DASH segments so repeated requests do not refetch upstream', async () => {
+    const upstream = vi.fn(async (input: RequestInfo | URL) => {
+      const target = String(input);
+      if (target.endsWith('/index.mpd')) {
+        return new Response(
+          '<MPD><Period><Representation id="v1"><BaseURL>https://media.example.com/dash/seg-1.m4s</BaseURL></Representation></Period></MPD>',
+          { headers: { 'content-type': 'application/dash+xml', 'content-length': '150' } },
+        );
+      }
+      return new Response('segment-data', {
+        headers: { 'content-type': 'video/iso.segment', 'content-length': '12' },
+      });
+    });
+    vi.stubGlobal('fetch', upstream);
+    const bindings = env();
+    const create = await app.request('/api/playback/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...sourceBody, url: 'https://media.example.com/dash/index.mpd', subtitle: null, subtitles: [] }),
+    }, bindings);
+    const created = await create.json() as { manifest_url: string };
+    const manifestUrl = new URL(created.manifest_url);
+    const manifest = await app.request(manifestUrl.pathname, {}, bindings);
+    const manifestText = await manifest.text();
+    const match = manifestText.match(/\/api\/playback\/[a-f0-9]{32}\/https\/media\.example\.com\/dash\/seg-1\.m4s/);
+    expect(match?.[0]).toBeTruthy();
+    const segmentPath = match![0];
+    const first = await app.request(segmentPath, {}, bindings);
+    const second = await app.request(segmentPath, {}, bindings);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(await first.text()).toBe('segment-data');
+    expect(await second.text()).toBe('segment-data');
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
   it('returns 404 for unknown session IDs and does not fetch upstream', async () => {
     const upstream = vi.fn();
     vi.stubGlobal('fetch', upstream);
