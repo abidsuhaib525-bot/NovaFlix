@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rewriteHlsPlaylist, isRewrittenPlaybackUrlAllowed } from '../src/playback-rewrite';
+import { rewriteDashManifest, rewriteHlsPlaylist, isRewrittenPlaybackUrlAllowed } from '../src/playback-rewrite';
 import type { PlaybackSessionRecord } from '../src/playback-session';
 
 const session = {
@@ -28,6 +28,18 @@ describe('rewritten playback URL authorization boundary', () => {
     const path = playlist.split('\n').find((line) => line.includes('/https/'));
     expect(path).toBe('/api/playback/session-id/https/unregistered.example.net/segment.ts');
     expect(isRewrittenPlaybackUrlAllowed((path ?? '').slice('/api/playback/session-id'.length), session)).toBe(false);
+  });
+
+  it('routes absolute DASH references through the proxy and blocks unregistered hosts', () => {
+    const manifest = rewriteDashManifest(
+      '<MPD><Period><BaseURL>https://unregistered.example.net/segment.m4s</BaseURL><BaseURL>https://captions.example.net/en.vtt</BaseURL></Period></MPD>',
+      '/api/playback/session-id',
+      'media.example.com',
+    );
+    expect(manifest).toContain('/api/playback/session-id/https/unregistered.example.net/segment.m4s');
+    expect(manifest).toContain('/api/playback/session-id/https/captions.example.net/en.vtt');
+    expect(isRewrittenPlaybackUrlAllowed('/https/unregistered.example.net/segment.m4s', session)).toBe(false);
+    expect(isRewrittenPlaybackUrlAllowed('/https/captions.example.net/en.vtt', session)).toBe(true);
   });
 
   it('allows subtitle references only when their host was registered at session creation', () => {
