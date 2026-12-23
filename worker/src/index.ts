@@ -31,6 +31,7 @@ interface DurableObjectNamespaceLike {
 
 interface Env {
   PLAYBACK_SESSIONS?: DurableObjectNamespaceLike;
+  PLAYBACK_SESSION_REGISTRY?: DurableObjectNamespaceLike;
   PLAYBACK_ALLOWED_HOSTS?: string;
   ASSETS?: { fetch(request: Request): Promise<Response> };
   NOVAFLIX_DB?: D1DatabaseLike;
@@ -308,6 +309,24 @@ function createPlaybackSessionId(): string {
 function playbackSessionStub(env: Env, sessionId: string): DurableObjectStubLike | null {
   if (!env.PLAYBACK_SESSIONS || !/^[a-f0-9]{32}$/.test(sessionId)) return null;
   return env.PLAYBACK_SESSIONS.get(env.PLAYBACK_SESSIONS.idFromName(sessionId));
+}
+
+function playbackRegistryStub(env: Env): DurableObjectStubLike | null {
+  if (!env.PLAYBACK_SESSION_REGISTRY) return null;
+  return env.PLAYBACK_SESSION_REGISTRY.get(env.PLAYBACK_SESSION_REGISTRY.idFromName('global'));
+}
+
+async function updatePlaybackRegistry(
+  stub: DurableObjectStubLike,
+  operation: 'register' | 'touch' | 'remove',
+  sessionId: string,
+): Promise<boolean> {
+  const response = await stub.fetch(`https://playback-registry.internal/${operation}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+  return response.ok;
 }
 
 async function readPlaybackSession(stub: DurableObjectStubLike): Promise<PlaybackSessionRecord | null> {
@@ -998,8 +1017,9 @@ app.post('/api/downloads/:id/cancel', () => notImplemented('Download cancellatio
 app.delete('/api/downloads/:id', () => notImplemented('Download deletion'));
 
 app.post('/api/playback/session', async (c) => {
-  if (!c.env.PLAYBACK_SESSIONS || !(c.env.PLAYBACK_ALLOWED_HOSTS || '').trim()) {
-    return jsonError(503, 'unavailable', 'Playback Durable Object binding and owner-approved host allowlist must be configured.');
+  const registry = playbackRegistryStub(c.env);
+  if (!c.env.PLAYBACK_SESSIONS || !registry || !(c.env.PLAYBACK_ALLOWED_HOSTS || '').trim()) {
+    return jsonError(503, 'unavailable', 'Playback session, registry, and owner-approved host allowlist bindings must be configured.');
   }
   const parsedBody = await readBoundedJson(c.req.raw);
   if (!parsedBody.ok) {
@@ -1030,6 +1050,10 @@ app.post('/api/playback/session', async (c) => {
       return jsonError(status as 400 | 401 | 403 | 404 | 500 | 501 | 502 | 503, kind, message);
     }
     const session = payload.session as unknown as PlaybackSessionRecord;
+    if (!await updatePlaybackRegistry(registry, 'register', sessionId)) {
+      await stub.fetch('https://playback-session.internal/session', { method: 'DELETE' }).catch(() => undefined);
+      return jsonError(503, 'unavailable', 'Playback session registry could not reserve a session slot.');
+    }
     const sourceUrl = new URL(session.source_url);
     const proxyBase = `${new URL(c.req.url).origin}/api/playback/${sessionId}`;
     const manifestPath = `/${sourceUrl.protocol.slice(0, -1)}/${sourceUrl.host}${sourceUrl.pathname}${sourceUrl.search}`;
@@ -1057,10 +1081,13 @@ app.post('/api/playback/session', async (c) => {
 app.on(['GET', 'HEAD'], '/api/playback/:sid/*', async (c) => {
   const sessionId = c.req.param('sid');
   const stub = playbackSessionStub(c.env, sessionId);
-  if (!stub) return jsonError(404, 'not_found', 'Playback session not found or expired.');
+  const registry = playbackRegistryStub(c.env);
+  if (!stub || !registry) return jsonError(404, 'not_found', 'Playback session not found or expired.');
   try {
     const session = await readPlaybackSession(stub);
-    if (!session) return jsonError(404, 'not_found', 'Playback session not found or expired.');
+    if (!session || !await updatePlaybackRegistry(registry, 'touch', sessionId)) {
+      return jsonError(404, 'not_found', 'Playback session not found or expired.');
+    }
     const url = new URL(c.req.url);
     const prefix = `/api/playback/${sessionId}`;
     const pathAndQuery = url.pathname.slice(prefix.length) + url.search;
