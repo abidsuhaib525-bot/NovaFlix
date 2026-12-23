@@ -253,6 +253,21 @@ async fn every_frontend_route_is_registered() {
 }
 
 #[tokio::test]
+async fn empty_search_suggestions_match_the_shared_contract_fixture() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../contracts/api/search-suggestions-empty.json"
+    ))
+    .expect("valid shared contract fixture");
+    let path = fixture["request"]["path"]
+        .as_str()
+        .expect("fixture request path");
+    let (status, body) = call(app(), &Method::GET, path.trim_start_matches("/api"), "").await;
+    assert_eq!(status, fixture["response"]["status"].as_u64().unwrap() as u16);
+    let actual: serde_json::Value = serde_json::from_str(&body).expect("JSON response");
+    assert_eq!(actual, fixture["response"]["body"]);
+}
+
+#[tokio::test]
 async fn unrouted_api_paths_answer_404() {
     // The reverse direction. Extra server-side routes are allowed — they are how
     // a future UI grows without a backend change — but every path here must
