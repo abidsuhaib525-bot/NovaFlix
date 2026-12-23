@@ -41,6 +41,7 @@ describe('playback session Durable Object primitive', () => {
       target_host: 'media.example.com',
       source_url: sessionBody.url,
       subtitle_urls: [sessionBody.subtitle],
+      subtitles: [],
       max_height: 1080,
     });
     expect(fixture.alarmAt).toBeGreaterThan(Date.now());
@@ -82,7 +83,7 @@ describe('playback session Durable Object primitive', () => {
     expect(missing.status).toBe(404);
     const expired: PlaybackSessionRecord = {
       provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
-      headers: [], subtitle_urls: [], source_label: 'Direct', max_height: null,
+      headers: [], subtitle_urls: [], subtitles: [], source_label: 'Direct', max_height: null,
       created_at: 1, last_activity_at: 1,
     };
     fixture.values.set('session:v1', expired);
@@ -95,7 +96,7 @@ describe('playback session Durable Object primitive', () => {
     const fixture = makeObject();
     fixture.values.set('session:v1', {
       provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
-      headers: [], subtitle_urls: [], source_label: 'Direct', max_height: null,
+      headers: [], subtitle_urls: [], subtitles: [], source_label: 'Direct', max_height: null,
       created_at: Date.now(), last_activity_at: Date.now(),
     } satisfies PlaybackSessionRecord);
     const response = await fixture.object.fetch(new Request('https://do.internal/session', { method: 'DELETE' }));
@@ -109,7 +110,7 @@ describe('playback session Durable Object primitive', () => {
     const now = Date.now();
     const active: PlaybackSessionRecord = {
       provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
-      headers: [], subtitle_urls: [], source_label: 'Direct', max_height: null,
+      headers: [], subtitle_urls: [], subtitles: [], source_label: 'Direct', max_height: null,
       created_at: now - 9 * 60 * 1000, last_activity_at: now - 9 * 60 * 1000,
     };
     fixture.values.set('session:v1', active);
