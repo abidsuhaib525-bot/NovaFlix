@@ -1,0 +1,151 @@
+import { resolvePlaybackTarget } from './playback-path';
+import { rewritePlaybackManifest } from './playback-rewrite';
+import type { PlaybackSessionRecord } from './playback-session';
+import { fetchPlaybackUpstream } from './playback-upstream';
+
+const MAX_BUFFERED_TEXT_BYTES = 2_000_000;
+
+function jsonError(status: number, kind: string, error: string): Response {
+  return new Response(JSON.stringify({ error, kind }), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'private, no-store',
+    },
+  });
+}
+
+async function readBoundedText(response: Response, limit: number): Promise<string | null> {
+  const declared = response.headers.get('content-length');
+  if (declared !== null) {
+    const size = Number(declared);
+    if (!Number.isSafeInteger(size) || size < 0 || size > limit) {
+      try { await response.body?.cancel(); } catch { /* best-effort cleanup */ }
+      return null;
+    }
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch { /* best-effort cleanup */ }
+    return null;
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function subtitleContentType(url: string): string {
+  const clean = url.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+  if (clean.endsWith('.vtt')) return 'text/vtt; charset=utf-8';
+  if (clean.endsWith('.ass') || clean.endsWith('.ssa')) return 'text/x-ssa; charset=utf-8';
+  if (clean.endsWith('.sub')) return 'application/x-sub';
+  return 'text/srt; charset=utf-8';
+}
+
+function responseHeaders(source: Headers): Headers {
+  const headers = new Headers(source);
+  headers.set('cache-control', 'private, no-store');
+  headers.set('x-content-type-options', 'nosniff');
+  return headers;
+}
+
+/**
+ * Compose the already-tested path, upstream and manifest primitives into one
+ * proxy request handler. The caller must obtain the session from its Durable
+ * Object before invoking this function.
+ */
+export async function handlePlaybackProxyRequest(
+  method: string,
+  pathAndQuery: string,
+  range: string | undefined,
+  session: PlaybackSessionRecord,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  if (method !== 'GET' && method !== 'HEAD') {
+    return jsonError(405, 'bad_request', 'Only GET and HEAD are supported.');
+  }
+
+  const target = resolvePlaybackTarget(pathAndQuery, session);
+  if (!target) return jsonError(403, 'forbidden', 'Host is not allowed for this playback session.');
+
+  const upstream = await fetchPlaybackUpstream(
+    session,
+    target,
+    method,
+    range,
+    fetcher,
+  );
+  if (!upstream.ok) return jsonError(upstream.status, upstream.status === 400 ? 'bad_request' : 'upstream', upstream.error);
+
+  if (!upstream.response.ok) {
+    const status = upstream.response.status >= 400 && upstream.response.status <= 599
+      ? upstream.response.status
+      : 502;
+    try { await upstream.response.body?.cancel(); } catch { /* best-effort cleanup */ }
+    return jsonError(status, 'upstream', 'Upstream media is unavailable.');
+  }
+
+  const headers = responseHeaders(upstream.headers);
+  if (target.kind === 'subtitle') {
+    headers.set('content-type', subtitleContentType(target.url));
+    if (method === 'HEAD') {
+      try { await upstream.response.body?.cancel(); } catch { /* best-effort cleanup */ }
+      return new Response(null, { status: upstream.response.status, headers });
+    }
+    const body = await readBoundedText(upstream.response, MAX_BUFFERED_TEXT_BYTES);
+    if (body === null) return jsonError(502, 'upstream', 'Subtitle response exceeded the supported size or could not be read.');
+    headers.delete('content-length');
+    return new Response(body, { status: upstream.response.status, headers });
+  }
+
+  const targetUrl = new URL(target.url);
+  const path = targetUrl.pathname.toLowerCase();
+  const isManifest = path.endsWith('.m3u8') || path.endsWith('.mpd');
+  if (isManifest && range !== undefined) {
+    try { await upstream.response.body?.cancel(); } catch { /* best-effort cleanup */ }
+    return jsonError(400, 'bad_request', 'Byte ranges are not supported for manifests.');
+  }
+
+  if (isManifest && method === 'GET') {
+    const body = await readBoundedText(upstream.response, MAX_BUFFERED_TEXT_BYTES);
+    if (body === null) return jsonError(502, 'upstream', 'Manifest exceeded the supported size or could not be read.');
+    try {
+      const rewritten = rewritePlaybackManifest(
+        body,
+        target.url,
+        '',
+        session,
+      );
+      if (!rewritten) return jsonError(502, 'upstream', 'Manifest format could not be identified.');
+      headers.set('content-type', rewritten.contentType);
+      headers.delete('content-length');
+      return new Response(rewritten.body, { status: upstream.response.status, headers });
+    } catch {
+      return jsonError(502, 'upstream', 'Manifest could not be rewritten safely.');
+    }
+  }
+
+  if (method === 'HEAD') {
+    try { await upstream.response.body?.cancel(); } catch { /* best-effort cleanup */ }
+    return new Response(null, { status: upstream.response.status, headers });
+  }
+  return new Response(upstream.response.body, { status: upstream.response.status, headers });
+}
