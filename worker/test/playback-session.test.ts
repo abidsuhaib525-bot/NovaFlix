@@ -120,6 +120,46 @@ describe('playback session Durable Object primitive', () => {
     expect(body.session.last_activity_at).toBeGreaterThan(active.last_activity_at);
   });
 
+  it('accepts Rust-compatible subtitle track objects and validates their metadata', async () => {
+    const fixture = makeObject();
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...sessionBody,
+        subtitle: null,
+        subtitles: [
+          { url: 'https://captions.example.net/en.vtt', lang: 'en', label: 'English' },
+          { url: 'https://captions.example.net/ur.srt', lang: 'ur', label: 'Urdu' },
+        ],
+      }),
+    }));
+    expect(response.status).toBe(201);
+    const body = await response.json() as { session: PlaybackSessionRecord };
+    expect(body.session.subtitles).toEqual([
+      { url: 'https://captions.example.net/en.vtt', lang: 'en', label: 'English' },
+      { url: 'https://captions.example.net/ur.srt', lang: 'ur', label: 'Urdu' },
+    ]);
+    expect(body.session.subtitle_urls).toEqual([
+      'https://captions.example.net/en.vtt',
+      'https://captions.example.net/ur.srt',
+    ]);
+  });
+
+  it('rejects invalid subtitle track metadata and malformed subtitle objects', async () => {
+    const fixture = makeObject();
+    for (const subtitles of [
+      [{ url: 'https://captions.example.net/en.vtt', lang: 7, label: 'English' }],
+      [{ url: 'https://captions.example.net/en.vtt', lang: 'e'.repeat(33), label: 'English' }],
+      ['https://captions.example.net/en.vtt'],
+    ]) {
+      const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...sessionBody, subtitle: null, subtitles }),
+      }));
+      expect(response.status).toBe(400);
+    }
+  });
+
   it('rejects unsupported provider identifiers', async () => {
     const fixture = makeObject();
     const response = await fixture.object.fetch(new Request('https://do.internal/session', {
