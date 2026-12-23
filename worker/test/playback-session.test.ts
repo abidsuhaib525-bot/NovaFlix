@@ -209,6 +209,49 @@ describe('playback session Durable Object primitive', () => {
     expect(body.session.max_height).toBeNull();
   });
 
+  it('stores and serves a bounded DASH segment cache entry', async () => {
+    const fixture = makeObject();
+    await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sessionBody),
+    }));
+    const segmentUrl = 'https://media.example.com/dash/seg-1.m4s?token=abc';
+    const put = await fixture.object.fetch(new Request('https://do.internal/cache', {
+      method: 'POST',
+      headers: {
+        'content-type': 'video/iso.segment',
+        'content-length': '12',
+        'x-cache-url': segmentUrl,
+      },
+      body: 'segment-data',
+    }));
+    expect(put.status).toBe(200);
+    const get = await fixture.object.fetch(new Request(
+      `https://do.internal/cache?url=${encodeURIComponent(segmentUrl)}`,
+    ));
+    expect(get.status).toBe(200);
+    expect(get.headers.get('content-type')).toBe('video/iso.segment');
+    expect(await get.text()).toBe('segment-data');
+  });
+
+  it('rejects cross-host, non-DASH, and oversized cache entries', async () => {
+    const fixture = makeObject();
+    await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sessionBody),
+    }));
+    for (const [url, length] of [
+      ['https://evil.example.net/seg.m4s', '4'],
+      ['https://media.example.com/movie.mp4', '4'],
+      ['https://media.example.com/large.m4s', String(4 * 1024 * 1024 + 1)],
+    ]) {
+      const response = await fixture.object.fetch(new Request('https://do.internal/cache', {
+        method: 'POST',
+        headers: { 'content-type': 'video/iso.segment', 'content-length': length, 'x-cache-url': url },
+        body: 'data',
+      }));
+      expect(response.status).toBe(400);
+    }
+  });
+
   it('rejects unsupported provider identifiers', async () => {
     const fixture = makeObject();
     const response = await fixture.object.fetch(new Request('https://do.internal/session', {
