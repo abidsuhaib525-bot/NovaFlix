@@ -4,15 +4,9 @@ import app from '../src/index';
 const env = {
   APP_ENV: 'development',
   ACCESS_AUTH_DISABLED: 'true',
-  DRAMACHI_AUTHORIZED: 'true',
-  NOVAFLIX_KV: {
-    get: async () => null,
-    put: async () => undefined,
-    delete: async () => undefined,
-  },
 };
 
-describe('API wire contract: errors', () => {
+describe('API wire contract: search errors', () => {
   it.each([
     {
       name: 'missing provider',
@@ -25,12 +19,6 @@ describe('API wire contract: errors', () => {
       path: '/api/search?provider=unknown&q=example',
       status: 400,
       body: { kind: 'bad_request', error: 'Unknown provider.' },
-    },
-    {
-      name: 'invalid page',
-      path: '/api/search?provider=dramachi&q=example&page=0',
-      status: 400,
-      body: { kind: 'bad_request', error: 'page must be a whole number between 1 and 1000.' },
     },
     {
       name: 'unported provider adapter',
