@@ -64,10 +64,10 @@ async function listD1<T>(db: D1DatabaseLike, collection: string): Promise<T[]> {
 function canonicalHistoryProvider(value: unknown): string {
   const provider = String(value ?? '').trim().toLowerCase();
   switch (provider) {
-    case 'moviebox': case 'movie_box': return 'moviebox';
-    case '4khdhub': case 'fourkhdhub': case 'four_k_hd_hub': return 'fourkhdhub';
-    case 'bdix_circleftp': case 'bdix_circle_ftp': case 'circleftp (bdix)': return 'bdix_circleftp';
-    case 'bdix_dhakaflix': case 'bdix_dhaka_flix': case 'dhakaflix (bdix)': return 'bdix_dhakaflix';
+    case 'moviebox': return 'moviebox';
+    case '4khdhub': case 'fourkhdhub': return 'fourkhdhub';
+    case 'bdix_circleftp': case 'circleftp (bdix)': return 'bdix_circleftp';
+    case 'bdix_dhakaflix': case 'dhakaflix (bdix)': return 'bdix_dhakaflix';
     case 'addons': case 'addon': return 'addons';
     case 'dramachi': return 'dramachi';
     default: return provider;
