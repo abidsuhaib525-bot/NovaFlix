@@ -52,7 +52,10 @@ export function buildPlaybackRequestHeaders(
 
 const DASH_RANGE_CHUNK_BYTES = 95 * 1024;
 const DASH_RANGE_CONCURRENCY = 6;
-const MAX_DASH_SEGMENT_BYTES = 16 * 1024 * 1024;
+// Cloudflare Workers Free allows 50 external subrequests per invocation.
+// Keep the full segment fetch (including its first range) within that ceiling.
+const MAX_DASH_RANGE_REQUESTS = 50;
+const MAX_DASH_SEGMENT_BYTES = DASH_RANGE_CHUNK_BYTES * MAX_DASH_RANGE_REQUESTS;
 
 async function readLimitedBody(response: Response, limit: number): Promise<Uint8Array | null> {
   const declared = response.headers.get('content-length');
@@ -126,7 +129,7 @@ export async function fetchPlaybackSegmentChunked(
   if (!first.response.ok) return first;
   if (first.response.status !== 206) {
     const bytes = await readLimitedBody(first.response, MAX_DASH_SEGMENT_BYTES);
-    if (bytes === null) return { ok: false, status: 502, error: 'DASH segment exceeded the 16 MiB safety limit.' };
+    if (bytes === null) return { ok: false, status: 502, error: 'DASH segment exceeded the Worker range-request safety limit.' };
     const headers = new Headers(first.headers);
     headers.set('content-type', 'video/iso.segment');
     headers.set('content-length', String(bytes.byteLength));
