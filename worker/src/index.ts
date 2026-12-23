@@ -64,9 +64,8 @@ async function listD1<T>(db: D1DatabaseLike, collection: string): Promise<T[]> {
 async function upsertD1History(db: D1DatabaseLike, row: Record<string, unknown>): Promise<void> {
   const provider = String(row.provider ?? '');
   const subjectId = String(row.subject_id ?? '');
-  const season = Number(row.season ?? 0);
-  const episode = Number(row.episode ?? 0);
-  const key = JSON.stringify([provider, subjectId, season, episode]);
+  // Rust HistoryManager stores one latest-progress row per title, not one row per episode.
+  const key = JSON.stringify([provider, subjectId]);
   const timestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
   await db.prepare(`INSERT INTO library_items
     (collection, item_key, provider, subject_id, sort_time, enabled, payload_json)
@@ -647,7 +646,7 @@ app.post('/api/history', async (c) => {
     else {
       const kv = requireStore(c.env);
       const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
-      const identity = (x: Record<string, unknown>) => `${x.provider ?? ''}:${x.subject_id ?? ''}:${x.season ?? 0}:${x.episode ?? 0}`;
+      const identity = (x: Record<string, unknown>) => JSON.stringify([x.provider ?? '', x.subject_id ?? '']);
       await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => identity(x) !== identity(row))]);
     }
     return c.json(ack());
