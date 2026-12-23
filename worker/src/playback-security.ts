@@ -5,11 +5,12 @@ function isPrivateIpv4(hostname: string): boolean {
   if (parts.length !== 4 || parts.some((part) => !/^\\d{1,3}$/.test(part))) return false;
   const octets = parts.map(Number);
   if (octets.some((part) => part < 0 || part > 255)) return false;
-  const [a, b] = octets;
+  const a = octets[0] ?? -1;
+  const b = octets[1] ?? -1;
   return a === 0 || a === 10 || a === 127 ||
-    (a === 169 && b === 254) || (a === 172 && b! >= 16 && b <= 31) ||
-    (a === 192 && b === 168) || (a === 100 && b! >= 64 && b <= 127) ||
-    a! >= 224;
+    (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) ||
+    a >= 224;
 }
 
 function isIpLiteral(hostname: string): boolean {
