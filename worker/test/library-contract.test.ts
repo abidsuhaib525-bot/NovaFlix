@@ -362,6 +362,25 @@ describe('NovaFlix Worker API', () => {
     expect(JSON.parse(values.get('history:v1') ?? '[]')).toEqual([]);
   });
 
+  it('deletes legacy D1 history rows stored under provider aliases', async () => {
+    const statements: Array<{ sql: string; values: unknown[] }> = [];
+    const db = {
+      prepare(sql: string) {
+        const statement = {
+          values: [] as unknown[],
+          bind(...values: unknown[]) { this.values = values; return this; },
+          async run() { statements.push({ sql, values: this.values }); return { success: true }; },
+        };
+        return statement;
+      },
+    };
+    const response = await request('/api/history/4khdhub/series-1', { method: 'DELETE' }, { NOVAFLIX_DB: db });
+    expect(response.status).toBe(200);
+    expect(statements).toHaveLength(1);
+    expect(statements[0]?.sql).toContain('LOWER(TRIM(provider)) IN (?, ?)');
+    expect(statements[0]?.values).toEqual(['fourkhdhub', '4khdhub', 'series-1']);
+  });
+
   it('keeps movie and series history separate when their subject IDs match', async () => {
     const values = new Map<string, string>();
     const env = {
