@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterDashRepresentations, rewriteDashManifest, rewriteHlsPlaylist } from '../src/playback-rewrite';
+import { filterDashRepresentations, rewriteDashManifest, rewriteHlsPlaylist, rewritePlaybackManifest } from '../src/playback-rewrite';
 
 describe('DASH manifest rewriting', () => {
   it('rewrites pinned absolute URLs while preserving relative templates and foreign URLs', () => {
@@ -71,5 +71,28 @@ describe('HLS playlist rewriting', () => {
   it('rejects invalid bases and oversized playlists', () => {
     expect(() => rewriteHlsPlaylist('#EXTM3U', '/p', 'file:///tmp/list')).toThrow();
     expect(() => rewriteHlsPlaylist('x'.repeat(2_000_001), '/p', 'https://media.example.com/a.m3u8')).toThrow();
+  });
+});
+describe('playback manifest dispatch', () => {
+  it('selects HLS rewriting and its browser MIME type by URL extension', () => {
+    const result = rewritePlaybackManifest('#EXTM3U\nsegment.ts', 'https://media.example.com/live/index.m3u8', '/p', {
+      target_host: 'media.example.com', subtitle_urls: [], max_height: null,
+    });
+    expect(result?.contentType).toBe('application/vnd.apple.mpegurl');
+    expect(result?.body).toContain('/p/https/media.example.com/live/segment.ts');
+  });
+
+  it('selects DASH rewriting and its browser MIME type by URL extension', () => {
+    const result = rewritePlaybackManifest('<MPD><Period><BaseURL>https://media.example.com/a.mp4</BaseURL></Period></MPD>', 'https://media.example.com/manifest.mpd', '/p', {
+      target_host: 'media.example.com', subtitle_urls: [], max_height: null,
+    });
+    expect(result?.contentType).toBe('application/dash+xml');
+    expect(result?.body).toContain('/p/https/media.example.com/a.mp4');
+  });
+
+  it('does not rewrite non-manifest targets', () => {
+    expect(rewritePlaybackManifest('bytes', 'https://media.example.com/video.mp4', '/p', {
+      target_host: 'media.example.com', subtitle_urls: [], max_height: null,
+    })).toBeNull();
   });
 });
