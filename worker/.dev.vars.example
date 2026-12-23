@@ -19,3 +19,7 @@
 # TV_STREAM_ALLOWED_HOSTS=streams.example.org
 # Secret used to sign short-lived channel-scoped TV playback tokens (32+ characters).
 # TV_SESSION_SECRET=replace-with-a-random-secret-of-at-least-32-characters
+
+# Exact owner-approved HTTPS hosts for generic playback. Keep unset until
+# the owner confirms that the configured sources are authorized.
+# PLAYBACK_ALLOWED_HOSTS=media.example.org,captions.example.org
