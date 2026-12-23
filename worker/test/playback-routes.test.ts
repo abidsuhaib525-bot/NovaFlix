@@ -127,6 +127,35 @@ describe('generic playback routes', () => {
     expect(upstream).toHaveBeenCalledOnce();
   });
 
+  it('proxies DASH manifests, applies the quality cap, and registers the legacy subtitle track', async () => {
+    const upstream = vi.fn(async () => new Response(
+      '<MPD><Period><Representation id="low" height="360"><BaseURL>https://media.example.com/dash/low.mp4</BaseURL></Representation><Representation id="high" height="1080"><BaseURL>https://media.example.com/dash/high.mp4</BaseURL></Representation></Period></MPD>',
+      { headers: { 'content-type': 'application/dash+xml' } },
+    ));
+    vi.stubGlobal('fetch', upstream);
+    const bindings = env();
+    const create = await app.request('/api/playback/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...sourceBody,
+        url: 'https://media.example.com/dash/index.mpd',
+        max_height: 480,
+      }),
+    }, bindings);
+    expect(create.status).toBe(201);
+    const created = await create.json() as { manifest_url: string };
+    const manifestUrl = new URL(created.manifest_url);
+    const response = await app.request(manifestUrl.pathname + manifestUrl.search, {}, bindings);
+    const textBody = await response.text();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/dash+xml');
+    expect(textBody).toContain('id="low"');
+    expect(textBody).not.toContain('id="high"');
+    expect(textBody).toContain('/api/playback/');
+    expect(textBody).toContain('/sub/https%3A%2F%2Fcaptions.example.net%2Fen.vtt');
+  });
+
   it('returns 404 for unknown session IDs and does not fetch upstream', async () => {
     const upstream = vi.fn();
     vi.stubGlobal('fetch', upstream);
