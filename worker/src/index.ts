@@ -19,7 +19,17 @@ interface D1Statement {
 }
 interface D1DatabaseLike { prepare(query: string): D1Statement; }
 
+interface DurableObjectStubLike {
+  fetch(input: Request | string, init?: RequestInit): Promise<Response>;
+}
+interface DurableObjectNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): DurableObjectStubLike;
+}
+
 interface Env {
+  PLAYBACK_SESSIONS?: DurableObjectNamespaceLike;
+  PLAYBACK_ALLOWED_HOSTS?: string;
   ASSETS?: { fetch(request: Request): Promise<Response> };
   NOVAFLIX_DB?: D1DatabaseLike;
   NOVAFLIX_KV?: KVNamespaceLike;
@@ -1251,3 +1261,5 @@ app.onError((error, c) => {
 });
 
 export default app;
+
+export { PlaybackSessionDurableObject } from './playback-session';
