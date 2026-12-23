@@ -153,6 +153,43 @@ describe('composed playback proxy handler', () => {
     await expect(response.json()).resolves.toMatchObject({ kind: 'upstream' });
   });
 
+  it('deduplicates concurrent requests for the same DASH segment', async () => {
+    let lockHeld = false;
+    let cachedBytes: Uint8Array | null = null;
+    const cache = {
+      get: async () => cachedBytes
+        ? new Response(cachedBytes.slice().buffer as ArrayBuffer, {
+            headers: { 'content-type': 'video/iso.segment', 'content-length': String(cachedBytes.byteLength) },
+          })
+        : new Response(null, { status: 404 }),
+      claim: async () => {
+        if (lockHeld) return false;
+        lockHeld = true;
+        return true;
+      },
+      release: async () => { lockHeld = false; },
+      put: async (_url: string, _contentType: string, body: Uint8Array) => { cachedBytes = body.slice(); },
+    };
+    const fetcher = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return new Response('segment-data', {
+        status: 200,
+        headers: { 'content-length': '12', 'content-type': 'application/octet-stream' },
+      });
+    });
+    const request = () => handlePlaybackProxyRequest(
+      'GET', '/https/media.example.com/dash/segment-1.m4s', undefined,
+      session, proxyBase, fetcher, cache,
+    );
+    const [first, second] = await Promise.all([request(), request()]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(await first.text()).toBe('segment-data');
+    expect(await second.text()).toBe('segment-data');
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(lockHeld).toBe(false);
+  });
+
   it('returns an empty body for HEAD while preserving response metadata', async () => {
     const fetcher = vi.fn(async () => new Response(null, {
       status: 200,
