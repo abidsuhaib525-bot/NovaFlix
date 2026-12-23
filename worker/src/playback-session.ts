@@ -4,6 +4,9 @@ const SESSION_KEY = 'session:v1';
 const IDLE_TTL_MS = 10 * 60 * 1000;
 const MAX_HEADERS = 32;
 const MAX_HEADER_VALUE_LENGTH = 4096;
+const SUPPORTED_PROVIDERS = new Set([
+  'moviebox', 'fourkhdhub', 'bdix_circleftp', 'bdix_dhakaflix', 'addons', 'dramachi',
+]);
 const BLOCKED_HEADERS = new Set([
   'cookie', 'host', 'connection', 'content-length', 'transfer-encoding',
   'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip',
@@ -62,6 +65,8 @@ function normalizeHeaders(value: unknown): Array<[string, string]> | null {
 function parseSessionInput(value: unknown, allowedHosts: string[], now: number): PlaybackSessionRecord | null {
   if (!isRecord(value) || typeof value.provider !== 'string' || !value.provider.trim() ||
       typeof value.url !== 'string') return null;
+  const provider = value.provider.trim().toLowerCase();
+  if (!SUPPORTED_PROVIDERS.has(provider)) return null;
   const source = validatePlaybackSource(value.url, allowedHosts.join(','));
   if (!source) return null;
   const sourceUrl = new URL(source);
@@ -80,6 +85,9 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
     if (!subtitle) return null;
     if (!subtitleUrls.includes(subtitle)) subtitleUrls.push(subtitle);
   }
+  // `subtitle` is a legacy single-track field in addition to `subtitles`.
+  // Enforce the limit after merging both inputs, not just on the array alone.
+  if (subtitleUrls.length > 16) return null;
   const headers = normalizeHeaders(value.headers);
   if (!headers) return null;
   if (value.source_label !== undefined &&
@@ -87,7 +95,7 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
   if (value.max_height !== undefined && value.max_height !== null &&
       (!Number.isInteger(value.max_height) || Number(value.max_height) < 0 || Number(value.max_height) > 8640)) return null;
   return {
-    provider: value.provider.trim().toLowerCase(),
+    provider,
     source_url: source,
     target_host: sourceUrl.hostname.toLowerCase().replace(/\.$/, ''),
     headers,
