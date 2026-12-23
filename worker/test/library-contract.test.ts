@@ -480,11 +480,11 @@ describe('NovaFlix Worker API', () => {
     };
     const history = await request('/api/history', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: 'dramachi', subject_id: 'title-1', season: 2, episode: 3, title: 'Example' }),
+      body: JSON.stringify({ provider: ' 4KHDHub ', subject_id: 'title-1', season: 2, episode: 3, title: 'Example' }),
     }, { NOVAFLIX_DB: db });
     expect(history.status).toBe(200);
     expect(statements[0]?.sql).toContain('ON CONFLICT(collection, item_key) DO UPDATE');
-    expect(statements[0]?.values[0]).toBe(JSON.stringify(['dramachi', 'title-1']));
+    expect(statements[0]?.values[0]).toBe(JSON.stringify(['fourkhdhub', 'title-1']));
 
     const favorite = await request('/api/favorites', {
       method: 'POST', headers: { 'content-type': 'application/json' },
