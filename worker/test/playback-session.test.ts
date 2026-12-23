@@ -336,13 +336,17 @@ describe('playback session registry Durable Object', () => {
   function makeRegistry() {
     const values = new Map<string, unknown>();
     const deleted: string[] = [];
+    const storage = {
+      get: async <T>(key: string) => values.get(key) as T | undefined,
+      put: async <T>(key: string, value: T) => { values.set(key, value); },
+      delete: async (key: string) => values.delete(key),
+      setAlarm: async (_when: number | Date) => undefined,
+      deleteAlarm: async () => undefined,
+    };
     const state = {
       storage: {
-        get: async <T>(key: string) => values.get(key) as T | undefined,
-        put: async <T>(key: string, value: T) => { values.set(key, value); },
-        delete: async (key: string) => values.delete(key),
-        setAlarm: async (_when: number | Date) => undefined,
-        deleteAlarm: async () => undefined,
+        ...storage,
+        transaction: async <T>(closure: (transaction: typeof storage) => Promise<T>) => closure(storage),
       },
     };
     const object = new PlaybackSessionRegistryDurableObject(state, {
