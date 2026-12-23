@@ -737,7 +737,7 @@ async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>,
       return jsonError(400, 'bad_request', 'Progress, duration, season, and episode must be valid non-negative numbers.');
     }
     const row = {
-      provider: body.provider, subject_id: body.subject_id, title: String(body.title ?? ''),
+      provider: canonicalHistoryProvider(body.provider), subject_id: body.subject_id, title: String(body.title ?? ''),
       season, episode, timestamp: Math.floor(Date.now() / 1000),
       duration_seconds: duration === null ? null : Math.floor(duration),
       progress_seconds: completed ? (duration === null ? 0 : Math.floor(duration)) : Math.floor(position),
