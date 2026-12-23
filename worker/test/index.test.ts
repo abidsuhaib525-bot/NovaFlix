@@ -330,6 +330,41 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('marks a title watched when duration is unknown without inventing a playhead', async () => {
+    const values = new Map<string, string>();
+    const env = { NOVAFLIX_KV: {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+      delete: async (key: string) => { values.delete(key); },
+    } };
+    const response = await request('/api/history/mark-watched', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'dramachi',
+        subject_id: 'unknown-duration',
+        title: 'Unknown Duration',
+        season: 0,
+        episode: 0,
+        position: 450,
+        duration: null,
+        stype: 1,
+        stream_filename: 'release.mkv',
+      }),
+    }, env);
+    expect(response.status).toBe(200);
+    const rows = JSON.parse(values.get('history:v1') ?? '[]') as Array<Record<string, unknown>>;
+    expect(rows[0]).toMatchObject({
+      provider: 'dramachi',
+      subject_id: 'unknown-duration',
+      stype: 1,
+      progress_seconds: 0,
+      duration_seconds: null,
+      completed: true,
+      stream_filename: 'release.mkv',
+    });
+  });
+
   it('preserves cover art and rejects rapid backwards progress updates', async () => {
     const values = new Map<string, string>();
     const env = { NOVAFLIX_KV: {
