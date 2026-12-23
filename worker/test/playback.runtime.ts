@@ -1,6 +1,6 @@
 import { env as workerEnv, exports } from 'cloudflare:workers';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 interface RuntimeEnv {
   PLAYBACK_SESSIONS: DurableObjectNamespace;
@@ -121,6 +121,38 @@ describe('Cloudflare workerd playback runtime', () => {
 
     const newest = await created[8]!.stub.fetch('https://session.internal/session');
     expect(newest.status).toBe(200);
+  });
+
+  it('rewrites an HLS manifest through the real Worker route and workerd fetch runtime', async () => {
+    const created = await createSession();
+    const upstream = vi.fn(async () => new Response(
+      '#EXTM3U\\n#EXTINF:4,\\nsegment.ts\\n',
+      { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
+    ));
+    vi.stubGlobal('fetch', upstream);
+
+    const manifestUrl = created.body.manifest_url;
+    expect(typeof manifestUrl).toBe('string');
+    const response = await worker.default.fetch(manifestUrl as string);
+    expect(response.status).toBe(200);
+    const playlist = await response.text();
+    expect(playlist).toContain(`/api/playback/${created.sessionId}/https/media.example.com/dash/segment.ts`);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it('rejects upstream redirects in the actual Worker route without following them', async () => {
+    const created = await createSession();
+    const upstream = vi.fn(async () => new Response(null, {
+      status: 302,
+      headers: { location: 'https://evil.example/redirect-target.m3u8' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+
+    const response = await worker.default.fetch(created.body.manifest_url as string);
+    expect(response.status).toBe(502);
+    expect(upstream).toHaveBeenCalledOnce();
+    const options = upstream.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(options?.redirect).toBe('manual');
   });
 
   it('runs the Durable Object idle alarm in workerd and expires an idle session', async () => {
