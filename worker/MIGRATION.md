@@ -104,12 +104,14 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       and real ranking fields (or the rails must be redesigned without claiming
       unsupported rankings).
 - [x] Port static homepage tab metadata and browse preset definitions.
-- [ ] Port playback session creation and secure proxying of HLS/DASH manifests,
+- [x] Port playback session creation and secure proxying of HLS/DASH manifests,
       segments, byte ranges, and subtitles. Preserve the existing host/session
       restrictions and rewrite relative manifest URLs correctly.
 - [x] Export `PlaybackSessionDurableObject`, declare the `PLAYBACK_SESSIONS`
       namespace binding, and add the SQLite-backed Wrangler migration. The
-      class is still not called by public routes.
+      public Hono routes now create, read, and proxy Durable Object sessions.
+- [x] Add `PLAYBACK_SESSION_REGISTRY` and its SQLite-backed migration to enforce
+      the eight-session cap across Worker isolates.
 - [x] Add a bounded, allowlisted poster proxy for the current Dramachi CDN.
 - [x] Validate settings payloads and normalize stale enable flags for provider adapters not yet migrated; reject attempts to activate unavailable providers.
 - [ ] Expand the poster host allowlist only when another provider's image CDN is verified.
@@ -128,6 +130,9 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [ ] Add contract tests against the existing Rust API fixtures and frontend
       types; do not treat the current scaffold tests as feature-parity tests.
 - [x] Run Worker TypeScript checks and tests plus frontend typecheck/build/tests in GitHub Actions CI.
+- [x] Add a separate Cloudflare `workerd` runtime suite that exercises real
+      SQLite-backed Durable Objects, 4 MiB segment-cache persistence across
+      eviction, the eight-session cap, and idle-alarm expiry.
 - [ ] Run the Worker locally and validate browser behavior against owner-approved real source responses, including playback and downloads once those services exist.
 - [x] Add a verified Cloudflare Access JWT gate for the single-owner Worker; fail closed when issuer/audience/owner allowlist configuration is missing.
 - [ ] Configure a Cloudflare Access application and owner-only allow policy, then supply its issuer and audience in Worker secrets/vars before exposure. The Worker verifies the JWT; the Access policy must still restrict who Cloudflare admits.
@@ -176,7 +181,7 @@ The Worker playback routes must remain gated from production use until the follo
 
 The Worker now enforces the URL-level source validator during Durable Object session creation. It requires HTTPS, exact owner-configured hostnames, and rejects credentials, custom ports, IP literals, private IPv4 ranges, local hostnames, and unapproved lookalike domains. The composed proxy handler resolves every requested media/subtitle path against the stored session host set before fetching. Upstream redirects are rejected, provider headers are not forwarded to subtitle hosts, and responses are private/no-store. This URL-level policy does not itself provide DNS-rebinding protection; owner-approved hostnames must be reviewed for their DNS destinations and must not resolve to private infrastructure.
 
-Generic playback session creation and GET/HEAD proxy routes are now connected to the Durable Object and composed proxy handler. The session request body is capped at 256 KiB; subtitle and manifest bodies are capped at 2 MiB. Provider credentials remain in Durable Object storage and are omitted from the browser-facing `source.headers` array. The routes are covered by Worker integration tests using a mocked upstream, but have not been exercised against real owner-approved providers or in a live Cloudflare environment. Keep production source allowlists empty until the owner confirms authorization and reviews DNS/network exposure.
+Generic playback session creation and GET/HEAD proxy routes are now connected to the Durable Object and composed proxy handler. The session request body is capped at 256 KiB; subtitle and manifest bodies are capped at 2 MiB. Provider credentials remain in Durable Object storage and are omitted from the browser-facing `source.headers` array. The routes are covered by Worker integration tests using a mocked upstream. A separate `@cloudflare/vitest-plugin` suite now exercises the actual local `workerd` runtime and SQLite-backed Durable Objects, including a 4 MiB cache entry across forced eviction, the eight-session cap, and idle-alarm expiry. These tests do not simulate a live Cloudflare edge or owner-approved upstream provider. Keep production source allowlists empty until the owner confirms authorization and reviews DNS/network exposure.
 
 
 ### TV playlist configuration status
