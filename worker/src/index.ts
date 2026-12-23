@@ -78,7 +78,7 @@ function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string,
   const provider = canonicalHistoryProvider(input.provider);
   const subjectId = String(input.subject_id ?? '');
   const existing = rows.find((item) => canonicalHistoryProvider(item.provider) === provider && item.subject_id === subjectId);
-  const row = { ...input };
+  const row = { ...input, provider };
   if (existing) {
     if (row.cover_url == null && existing.cover_url != null) row.cover_url = existing.cover_url;
     const sameEpisode = Number(existing.season ?? 0) === Number(row.season ?? 0) &&
@@ -93,7 +93,7 @@ function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string,
 }
 
 async function upsertD1History(db: D1DatabaseLike, input: Record<string, unknown>): Promise<void> {
-  const provider = String(input.provider ?? '');
+  const provider = canonicalHistoryProvider(input.provider);
   const subjectId = String(input.subject_id ?? '');
   // Rust HistoryManager stores one latest-progress row per title, not one row per episode.
   const key = JSON.stringify([provider, subjectId]);
@@ -762,14 +762,14 @@ app.post('/api/history/progress', (c) => saveProgress(c));
 app.post('/api/history/mark-watched', (c) => saveProgress(c, true));
 app.delete('/api/history/:provider/:subjectId', async (c) => {
   try {
-    const provider = c.req.param('provider');
+    const provider = canonicalHistoryProvider(c.req.param('provider'));
     const subjectId = c.req.param('subjectId');
     if (c.env.NOVAFLIX_DB) {
       await c.env.NOVAFLIX_DB.prepare("DELETE FROM library_items WHERE collection = 'history' AND provider = ? AND subject_id = ?").bind(provider, subjectId).run();
     } else {
       const kv = requireStore(c.env);
       const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
-      await writeArray(kv, 'history:v1', rows.filter((x) => !(x.provider === provider && x.subject_id === subjectId)));
+      await writeArray(kv, 'history:v1', rows.filter((x) => !(canonicalHistoryProvider(x.provider) === provider && x.subject_id === subjectId)));
     }
     return c.json(ack());
   } catch { return storeUnavailable(); }
