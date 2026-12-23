@@ -115,6 +115,11 @@ describe('generic playback routes', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sourceBody),
     }, { ...env(), PLAYBACK_SESSIONS: undefined });
     expect(noBinding.status).toBe(503);
+
+    const noRegistry = await app.request('/api/playback/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sourceBody),
+    }, { ...env(), PLAYBACK_SESSION_REGISTRY: undefined });
+    expect(noRegistry.status).toBe(503);
   });
 
   it('rejects oversized session bodies before parsing or creating a Durable Object record', async () => {
