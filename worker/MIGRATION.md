@@ -166,6 +166,8 @@ The Worker playback routes must remain unavailable until the following requireme
 - Playback source authorization is a product/security gate: only owner-owned, licensed, or otherwise explicitly authorized media sources may be configured. Do not add source resolvers for unauthorized catalogues or streams.
 - Add tests for private-IP targets, host lookalikes, redirect escapes, header leakage, session isolation/expiry, unregistered subtitles, malformed manifests, and byte ranges before enabling the routes.
 
+The Worker now has a standalone URL-level source validator in `src/playback-security.ts`, with tests for exact hostname matching, HTTPS-only URLs, credentials/port rejection, IP literals, private IPv4 ranges, local hostnames, and unapproved lookalike domains. It is not wired into playback routes yet. This validator does not replace redirect validation or runtime network-destination protections; the routes remain disabled until the complete session/proxy design is implemented.
+
 The current Worker intentionally returns HTTP 501 for playback session and proxy routes. Keep that behaviour until these controls and the Durable Object-backed session lifecycle are complete.
 
 
