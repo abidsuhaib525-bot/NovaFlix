@@ -75,6 +75,15 @@ describe('HLS playlist rewriting', () => {
     expect(out).toContain('/p/https/media.example.com/segment.ts?sig=1');
   });
 
+  it('rewrites lowercase URI attributes without changing their casing', () => {
+    const out = rewriteHlsPlaylist(
+      '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,uri="keys/key.bin"',
+      '/p',
+      'https://media.example.com/live/index.m3u8',
+    );
+    expect(out).toContain('uri="/p/https/media.example.com/live/keys/key.bin"');
+  });
+
   it('preserves data URIs and non-HTTP schemes', () => {
     const input = '#EXTM3U\ndata:application/octet-stream;base64,AAAA\nskd://license.example/key';
     const out = rewriteHlsPlaylist(input, '/p', 'https://media.example.com/index.m3u8');
