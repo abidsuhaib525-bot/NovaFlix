@@ -349,6 +349,25 @@ function playbackCacheStore(stub: DurableObjectStubLike) {
     get: (url: string) => stub.fetch(
       `https://playback-session.internal/cache?url=${encodeURIComponent(url)}`,
     ),
+    claim: async (url: string, token: string) => {
+      const response = await stub.fetch('https://playback-session.internal/cache/claim', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url, token }),
+      });
+      if (!response.ok) return false;
+      try {
+        const body: unknown = await response.json();
+        return isRecord(body) && body.claimed === true;
+      } catch { return false; }
+    },
+    release: async (url: string, token: string) => {
+      await stub.fetch('https://playback-session.internal/cache/release', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url, token }),
+      });
+    },
     put: async (url: string, contentType: string, body: Uint8Array) => {
       const bytes = body.slice();
       const response = await stub.fetch('https://playback-session.internal/cache', {
