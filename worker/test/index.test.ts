@@ -530,7 +530,7 @@ describe('NovaFlix Worker API', () => {
     }, { NOVAFLIX_DB: db });
     expect(history.status).toBe(200);
     expect(statements[0]?.sql).toContain('ON CONFLICT(collection, item_key) DO UPDATE');
-    expect(statements[0]?.values[0]).toBe(JSON.stringify(['dramachi', 'title-1']));
+    expect(statements[0]?.values[0]).toBe(JSON.stringify(['dramachi', 'title-1', 2]));
 
     const favorite = await request('/api/favorites', {
       method: 'POST', headers: { 'content-type': 'application/json' },
