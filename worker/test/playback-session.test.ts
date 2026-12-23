@@ -233,6 +233,42 @@ describe('playback session Durable Object primitive', () => {
     expect(await get.text()).toBe('segment-data');
   });
 
+  it('keeps the ten most recently used segment entries', async () => {
+    const fixture = makeObject();
+    await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sessionBody),
+    }));
+    const cacheUrl = (index: number) => `https://media.example.com/dash/seg-${index}.m4s`;
+    for (let index = 0; index < 10; index++) {
+      const response = await fixture.object.fetch(new Request('https://do.internal/cache', {
+        method: 'POST',
+        headers: { 'content-type': 'video/iso.segment', 'content-length': '1', 'x-cache-url': cacheUrl(index) },
+        body: 'x',
+      }));
+      expect(response.status).toBe(200);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const refreshed = await fixture.object.fetch(new Request(
+      `https://do.internal/cache?url=${encodeURIComponent(cacheUrl(0))}`,
+    ));
+    expect(refreshed.status).toBe(200);
+    await refreshed.arrayBuffer();
+    const added = await fixture.object.fetch(new Request('https://do.internal/cache', {
+      method: 'POST',
+      headers: { 'content-type': 'video/iso.segment', 'content-length': '1', 'x-cache-url': cacheUrl(10) },
+      body: 'x',
+    }));
+    expect(added.status).toBe(200);
+    const oldest = await fixture.object.fetch(new Request(
+      `https://do.internal/cache?url=${encodeURIComponent(cacheUrl(1))}`,
+    ));
+    const recent = await fixture.object.fetch(new Request(
+      `https://do.internal/cache?url=${encodeURIComponent(cacheUrl(0))}`,
+    ));
+    expect(oldest.status).toBe(404);
+    expect(recent.status).toBe(200);
+  });
+
   it('rejects cross-host, non-DASH, and oversized cache entries', async () => {
     const fixture = makeObject();
     await fixture.object.fetch(new Request('https://do.internal/session', {
