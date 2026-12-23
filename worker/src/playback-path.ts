@@ -46,6 +46,7 @@ export function resolvePlaybackTarget(
     if (!match) return null;
     const scheme = match[1];
     const authority = match[2];
+    if (!scheme || !authority) return null;
     const remainder = match[3] ?? '';
     // Encoded separators in the authority create parser ambiguity. Reject them.
     if (/%2f|%5c/i.test(authority) || authority.includes('@')) return null;
