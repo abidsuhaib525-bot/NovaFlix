@@ -91,7 +91,7 @@ Generic playback is not complete until all of the following are true:
 - [x] Add a global session cap equivalent to the Rust eight-session soft limit, using a singleton registry Durable Object.
 - [x] Add bounded per-session DASH segment caching: 10 entries, 4 MiB per entry, 8 MiB per session; with the eight-session cap, the theoretical aggregate cache ceiling is 64 MiB.
 - [ ] Add cross-isolate in-flight request deduplication for concurrent requests to the same segment.
-- [ ] Evaluate Rust's 95 KiB parallel range assembly for large DASH segments; the Worker currently streams large segments without chunked assembly.
+- [x] Port Rust's 95 KiB parallel range assembly for DASH segments, with at most six concurrent requests and a 16 MiB segment ceiling; validate every returned Content-Range and exact chunk length.
 - [ ] Real Durable Object eviction/restart tests and real Cloudflare integration tests remain outstanding.
 - [ ] Deployment and live-provider testing remain owner-controlled.
 
