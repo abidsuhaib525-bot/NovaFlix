@@ -804,7 +804,9 @@ app.get('/api/poster', async (c) => {
 });
 
 app.get('/api/search/suggest', (c) => {
-  const query = (c.req.query('q') || '').trim();
+  // Parse the request URL directly so query handling stays identical across
+  // Hono's in-process tests and the Workers fetch runtime.
+  const query = (new URL(c.req.url).searchParams.get('q') || '').trim();
   // Match the Rust API's harmless empty-query behavior without pretending that
   // a provider-backed suggestion adapter has been migrated.
   if (!query) return c.json([]);
