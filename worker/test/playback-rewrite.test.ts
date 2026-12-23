@@ -7,13 +7,14 @@ import {
 } from '../src/playback-rewrite';
 
 describe('DASH manifest rewriting', () => {
-  it('rewrites pinned absolute URLs while preserving relative templates and foreign URLs', () => {
+  it('rewrites absolute URLs through the session proxy while preserving relative templates', () => {
     const input = '<MPD><Period><Representation id="v"><BaseURL>https://media.example.com/a.mp4</BaseURL><SegmentTemplate initialization="https://media.example.com/init.m4s" media="seg_$Number$.m4s"/></Representation><Location>https://other.example.net/file</Location></Period></MPD>';
     const out = rewriteDashManifest(input, '/api/playback/SID', 'media.example.com');
     expect(out).toContain('/api/playback/SID/https/media.example.com/a.mp4');
     expect(out).toContain('/api/playback/SID/https/media.example.com/init.m4s');
     expect(out).toContain('media="seg_$Number$.m4s"');
-    expect(out).toContain('https://other.example.net/file');
+    expect(out).toContain('/api/playback/SID/https/other.example.net/file');
+    expect(out).not.toContain('https://other.example.net/file');
   });
 
   it('expands bare codec brands but leaves complete codec strings alone', () => {
