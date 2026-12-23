@@ -2,7 +2,7 @@
 
 ## Status
 
-This is an implementation design, not a claim that generic playback works. The Worker currently returns HTTP 501 for session creation and manifest/segment proxy requests. The standalone URL validator in `src/playback-security.ts` is not wired into those routes.
+This is the implementation design and acceptance checklist. The Worker now has Durable Object-backed session creation and GET/HEAD proxy routes, composed path authorization/upstream-fetch/manifest-rewrite handling, and mocked-upstream integration tests. This is not a claim of production readiness: the owner-approved hostname list is not configured, no live-provider testing or deployment has been performed, DNS destination safety still requires owner review, and the global eight-session cap/cache/prefetch parity is incomplete.
 
 ## Rust contract to preserve
 
@@ -64,14 +64,14 @@ The current URL validator does not provide DNS-rebinding protection by itself. T
 
 ## Compatibility and implementation sequence
 
-1. Add Durable Object class, binding, and migration without exposing a working route.
-2. Add schema validation and source/session creation, with tests for all accepted/rejected request fields.
-3. Add the proxy path decoder and session host checks; support GET and HEAD only.
-4. Port bounded upstream fetches, response header filtering, byte ranges, and subtitle handling.
-5. Port DASH rewriting, then HLS rewriting, with fixture-based tests for relative, absolute, protocol-relative, query-bearing, and cross-host references.
-6. Add expiry/alarm behavior and tests for missing, expired, and active sessions.
-7. Add integration tests with a local mock upstream that can return redirects, oversized manifests, invalid ranges, and cross-host manifest references.
-8. Only then replace the 501 route handlers.
+1. [x] Add the Durable Object class, binding, and SQLite-backed migration.
+2. [x] Add schema validation and source/session creation, including Rust-compatible provider aliases and subtitle track objects.
+3. [x] Add the proxy path decoder and per-session host checks; support GET and HEAD only.
+4. [x] Compose bounded upstream fetches, safe response headers, byte ranges, and subtitle handling.
+5. [x] Connect DASH and HLS rewriting with relative, absolute, protocol-relative, and query-bearing reference tests.
+6. [x] Add ten-minute idle expiry and alarm behavior with missing, expired, and active-session tests.
+7. [ ] Expand integration testing with a local mock HTTP server/runtime for redirects, streaming size limits, and realistic upstream failure behavior; current tests use mocked fetch responses.
+8. [x] Replace the 501 playback route handlers with the Durable Object-backed implementation.
 
 Do not add an unrestricted `?url=` proxy route. Do not enable a provider merely because the proxy can technically fetch its URL. Provider availability and source authorization remain separate gates.
 
@@ -87,7 +87,9 @@ Generic playback is not complete until all of the following are true:
 - HLS and DASH fixtures demonstrate correct rewriting and relative URL resolution.
 - Range, HEAD, error, size-limit, and timeout behavior are tested.
 - Tests run in CI and pass.
-- The owner supplies the exact approved hostname list and configures the Durable Object binding.
-- Deployment and live-provider testing remain owner-controlled.
+- [ ] The owner supplies and reviews the exact approved hostname list, including DNS destination safety, and configures the Durable Object binding/secret.
+- [ ] Add a global session cap equivalent to the Rust eight-session soft limit, if required by the owner.
+- [ ] Decide whether segment cache/prefetch parity is required; current Worker responses stream media without the Rust segment cache.
+- [ ] Deployment and live-provider testing remain owner-controlled.
 
-Until then, the existing 501 responses are intentional and must remain.
+The playback routes are now implemented in the migration branch, but they must not be treated as production-ready until the outstanding owner-controlled and integration-testing criteria are complete.
