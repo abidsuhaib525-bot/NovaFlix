@@ -335,17 +335,17 @@ describe('playback session registry Durable Object', () => {
     await new Promise((resolve) => setTimeout(resolve, 2));
     const touch = await fixture.object.fetch(new Request('https://registry.internal/touch', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ session_id: ids[0] }),
+      body: JSON.stringify({ session_id: ids[0]! }),
     }));
     expect(touch.status).toBe(200);
-    const ninth = await register(fixture.object, ids[8]);
+    const ninth = await register(fixture.object, ids[8]!);
     expect(ninth.status).toBe(200);
     const result = await ninth.json() as { active_sessions: number; evicted: number };
     expect(result).toMatchObject({ active_sessions: 8, evicted: 1 });
-    expect(fixture.deleted).toEqual([ids[1]]);
+    expect(fixture.deleted).toEqual([ids[1]!]);
     const active = fixture.values.get('sessions:v1') as Array<{ session_id: string }>;
-    expect(active.map((entry) => entry.session_id)).not.toContain(ids[1]);
-    expect(active.map((entry) => entry.session_id)).toContain(ids[0]);
+    expect(active.map((entry) => entry.session_id)).not.toContain(ids[1]!);
+    expect(active.map((entry) => entry.session_id)).toContain(ids[0]!);
   });
 
   it('rejects touches for sessions that are not registered', async () => {
