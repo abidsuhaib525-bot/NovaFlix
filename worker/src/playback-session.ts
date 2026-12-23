@@ -1,6 +1,10 @@
 import { validatePlaybackSource } from './playback-security';
 
 const SESSION_KEY = 'session:v1';
+const SEGMENT_CACHE_KEY = 'segments:v1';
+const MAX_CACHED_SEGMENTS = 10;
+const MAX_CACHED_SEGMENT_BYTES = 4 * 1024 * 1024;
+const MAX_SESSION_CACHE_BYTES = 8 * 1024 * 1024;
 const IDLE_TTL_MS = 10 * 60 * 1000;
 const MAX_HEADERS = 32;
 const MAX_HEADER_VALUE_LENGTH = 4096;
@@ -42,6 +46,13 @@ interface PlaybackStorage {
 
 interface PlaybackObjectState { storage: PlaybackStorage; }
 interface PlaybackSessionEnv { PLAYBACK_ALLOWED_HOSTS?: string; }
+
+interface CachedPlaybackSegment {
+  url: string;
+  content_type: string;
+  body: ArrayBuffer;
+  accessed_at: number;
+}
 
 function json(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
@@ -189,6 +200,61 @@ export class PlaybackSessionDurableObject {
       await this.expire();
       return json(200, { ok: true });
     }
+    if (url.pathname === '/cache' && request.method === 'GET') {
+      const session = await this.activeSession();
+      if (!session) return json(404, { error: 'Playback session not found or expired.', kind: 'not_found' });
+      const target = url.searchParams.get('url');
+      if (!target || !this.isCacheableSegment(target, session)) {
+        return json(400, { error: 'Only pinned-host DASH media segments can be cached.', kind: 'bad_request' });
+      }
+      const entries = await this.readSegmentCache();
+      const entry = entries.find((item) => item.url === target);
+      if (!entry) return json(404, { error: 'Segment cache miss.', kind: 'not_found' });
+      entry.accessed_at = Date.now();
+      await this.state.storage.put(SEGMENT_CACHE_KEY, entries);
+      return new Response(entry.body.slice(0), {
+        status: 200,
+        headers: {
+          'content-type': entry.content_type,
+          'content-length': String(entry.body.byteLength),
+          'cache-control': 'private, max-age=30',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    }
+    if (url.pathname === '/cache' && request.method === 'POST') {
+      const session = await this.activeSession();
+      if (!session) return json(404, { error: 'Playback session not found or expired.', kind: 'not_found' });
+      const target = request.headers.get('x-cache-url');
+      const contentType = request.headers.get('content-type') || 'application/octet-stream';
+      const declared = Number(request.headers.get('content-length') || '0');
+      if (!target || !this.isCacheableSegment(target, session) ||
+          !Number.isSafeInteger(declared) || declared <= 0 || declared > MAX_CACHED_SEGMENT_BYTES ||
+          !request.body) {
+        return json(400, { error: 'Segment does not meet the bounded cache policy.', kind: 'bad_request' });
+      }
+      const body = await request.arrayBuffer();
+      if (body.byteLength !== declared || body.byteLength > MAX_CACHED_SEGMENT_BYTES) {
+        return json(413, { error: 'Segment exceeds the cache entry size limit.', kind: 'bad_request' });
+      }
+      let entries = (await this.readSegmentCache()).filter((item) => item.url !== target);
+      const record: CachedPlaybackSegment = {
+        url: target,
+        content_type: contentType.slice(0, 160),
+        body,
+        accessed_at: Date.now(),
+      };
+      entries.push(record);
+      let total = entries.reduce((sum, item) => sum + item.body.byteLength, 0);
+      entries.sort((a, b) => a.accessed_at - b.accessed_at);
+      while (entries.length > MAX_CACHED_SEGMENTS || total > MAX_SESSION_CACHE_BYTES) {
+        const removed = entries.shift();
+        if (!removed) break;
+        total -= removed.body.byteLength;
+      }
+      await this.state.storage.put(SEGMENT_CACHE_KEY, entries);
+      return json(200, { ok: true, cached: entries.some((item) => item.url === target) });
+    }
     return json(404, { error: 'No such session operation.', kind: 'not_found' });
   }
 
@@ -203,8 +269,34 @@ export class PlaybackSessionDurableObject {
     }
   }
 
+  private async activeSession(): Promise<PlaybackSessionRecord | null> {
+    const session = await this.state.storage.get<PlaybackSessionRecord>(SESSION_KEY);
+    if (!session || Date.now() - session.last_activity_at >= IDLE_TTL_MS) {
+      await this.expire();
+      return null;
+    }
+    return session;
+  }
+
+  private isCacheableSegment(raw: string, session: PlaybackSessionRecord): boolean {
+    try {
+      const target = new URL(raw);
+      return target.protocol === 'https:' && !target.username && !target.password && !target.port &&
+        target.hostname.toLowerCase() === session.target_host && target.pathname.toLowerCase().endsWith('.m4s');
+    } catch { return false; }
+  }
+
+  private async readSegmentCache(): Promise<CachedPlaybackSegment[]> {
+    const stored = await this.state.storage.get<unknown>(SEGMENT_CACHE_KEY);
+    if (!Array.isArray(stored)) return [];
+    return stored.filter((item): item is CachedPlaybackSegment =>
+      isRecord(item) && typeof item.url === 'string' && typeof item.content_type === 'string' &&
+      item.body instanceof ArrayBuffer && typeof item.accessed_at === 'number');
+  }
+
   private async expire(): Promise<void> {
     await this.state.storage.delete(SESSION_KEY);
+    await this.state.storage.delete(SEGMENT_CACHE_KEY);
     await this.state.storage.deleteAlarm();
   }
 }
