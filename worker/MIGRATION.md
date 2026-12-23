@@ -36,6 +36,8 @@ Cloudflare Worker (Hono + TypeScript)
   |       +------------- external media worker (future, trusted service)
   |
   +--------------------- provider adapters (to be ported)
+  |
+  +--------------------- PlaybackSessionDurableObject (per-session state)
 ```
 
 Cloudflare Workers cannot launch native `ffmpeg` or `yt-dlp` processes. Those
@@ -68,6 +70,8 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 - `TV_ALLOWED_HOSTS`: comma-separated exact hostnames approved by the owner for TV playlist-file fetches. No wildcard or suffix matching is used; redirects are rejected.
 - `TV_STREAM_ALLOWED_HOSTS`: comma-separated exact hostnames approved by the owner for channel URLs returned from those playlists. Channels outside this allowlist are discarded.
 - `TV_SESSION_SECRET`: a 32+ character Worker secret used to sign 30-minute channel-scoped playback tokens. The proxy rejects requests without a valid token and confines HLS references to the channel's directory path.
+- `PLAYBACK_SESSIONS`: Durable Object namespace binding declared in `wrangler.jsonc`; Wrangler migration `v1` provisions the SQLite-backed `PlaybackSessionDurableObject` class.
+- `PLAYBACK_ALLOWED_HOSTS`: comma-separated exact HTTPS hostnames approved by the owner for generic playback. Leave unset until the owner has confirmed source authorization; session creation fails closed without it. Do not use wildcards.
 - `DRAMACHI_AUTHORIZED`: set to literal `true` only after confirming the source is authorized; otherwise Dramachi search/details stay disabled.
 - `DRAMACHI_API_URL`: optional HTTPS API origin for the Dramachi adapter.
 - `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
@@ -102,6 +106,9 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [ ] Port playback session creation and secure proxying of HLS/DASH manifests,
       segments, byte ranges, and subtitles. Preserve the existing host/session
       restrictions and rewrite relative manifest URLs correctly.
+- [x] Export `PlaybackSessionDurableObject`, declare the `PLAYBACK_SESSIONS`
+      namespace binding, and add the SQLite-backed Wrangler migration. The
+      class is still not called by public routes.
 - [x] Add a bounded, allowlisted poster proxy for the current Dramachi CDN.
 - [x] Validate settings payloads and normalize stale enable flags for provider adapters not yet migrated; reject attempts to activate unavailable providers.
 - [ ] Expand the poster host allowlist only when another provider's image CDN is verified.
@@ -185,9 +192,9 @@ These endpoints store configuration. Channel parsing and refresh now fetch only 
 
 ### Durable playback session groundwork
 
-A standalone Durable Object class now exists in `src/playback-session.ts`. It provides persistent session records, exact allowlist validation for the media and subtitle URLs, bounded header input, ten-minute idle expiry, alarm-based cleanup, and explicit deletion. Unit tests cover creation, rejected hosts/headers, missing configuration, missing/expired sessions, and deletion.
+The Durable Object class in `src/playback-session.ts` provides persistent session records, exact allowlist validation for media and subtitle URLs, bounded header input, ten-minute idle expiry, alarm-based cleanup, and explicit deletion. It now accepts the Rust API's subtitle-track objects (`url`, `lang`, and `label`) and stores their validated URLs separately for host authorization. Unit tests cover creation, subtitle metadata, rejected hosts/headers, missing configuration, missing/expired sessions, and deletion.
 
-This class is a storage primitive only. It is not yet declared in `wrangler.jsonc`, bound to the Worker, or called by the Hono routes. It does not fetch media, rewrite manifests, enforce proxy request paths, or provide redirect/DNS protections. The playback routes therefore continue to return HTTP 501. Do not describe generic playback as migrated until the remaining proxy implementation and integration tests pass.
+The class is now exported from the Worker entrypoint, declared as the `PLAYBACK_SESSIONS` binding in `wrangler.jsonc`, and included in the SQLite-backed Wrangler migration `v1`. The owner must still provide `PLAYBACK_ALLOWED_HOSTS` after confirming source authorization. The class is not yet called by Hono routes. It does not fetch media, rewrite manifests, enforce proxy request paths, or provide redirect/DNS protections. The playback routes therefore continue to return HTTP 501. Do not describe generic playback as migrated until the remaining proxy implementation and integration tests pass.
 
 A separate pure path-resolution helper now exists in `src/playback-path.ts`. It reconstructs the Rust proxy's `/https/host/path` and encoded `/sub/<url>` shapes, preserves query strings, and checks the resolved HTTPS hostname against the session's media and registered subtitle hosts. Its tests cover malformed encodings, lookalike hosts, credentials, ports, and unsupported schemes. This helper is not connected to a route or upstream fetch yet; it does not make playback operational.
 
