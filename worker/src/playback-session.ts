@@ -228,9 +228,14 @@ export class PlaybackSessionDurableObject {
         });
         return json(404, { error: 'Segment cache entry is incomplete.', kind: 'not_found' });
       }
-      entry.accessed_at = Date.now();
-      await this.state.storage.put(SEGMENT_CACHE_KEY, await this.readSegmentCache().then((entries) =>
-        entries.map((item) => item.url === target ? entry : item)));
+      await this.state.storage.transaction(async (transaction) => {
+        const entries = await this.readSegmentCache(transaction);
+        const current = entries.find((item) => item.url === target);
+        if (current) {
+          current.accessed_at = Date.now();
+          await transaction.put(SEGMENT_CACHE_KEY, entries);
+        }
+      });
       return new Response(body.slice(0), {
         status: 200,
         headers: {
@@ -320,6 +325,7 @@ export class PlaybackSessionDurableObject {
       };
       const cached = await this.state.storage.transaction(async (transaction) => {
         let entries = (await this.readSegmentCache(transaction)).filter((item) => item.url !== target);
+        await transaction.delete(segmentCacheEntryKey(target));
         entries.push(record);
         let total = entries.reduce((sum, item) => sum + item.size, 0);
         entries.sort((a, b) => a.accessed_at - b.accessed_at);
