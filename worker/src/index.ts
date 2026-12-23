@@ -77,8 +77,10 @@ function canonicalHistoryProvider(value: unknown): string {
 function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string, unknown>): Record<string, unknown>[] {
   const provider = canonicalHistoryProvider(input.provider);
   const subjectId = String(input.subject_id ?? '');
-  const existing = rows.find((item) => canonicalHistoryProvider(item.provider) === provider && item.subject_id === subjectId);
-  const row: Record<string, unknown> = { ...input, provider };
+  const stype = Number(input.stype ?? (Number(input.season ?? 0) > 0 || Number(input.episode ?? 0) > 0 ? 2 : 1));
+  const existing = rows.find((item) => canonicalHistoryProvider(item.provider) === provider &&
+    item.subject_id === subjectId && Number(item.stype ?? 1) === stype);
+  const row: Record<string, unknown> = { ...input, provider, stype };
   if (existing) {
     if (row.cover_url == null && existing.cover_url != null) row.cover_url = existing.cover_url;
     const sameEpisode = Number(existing.season ?? 0) === Number(row.season ?? 0) &&
@@ -88,19 +90,21 @@ function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string,
     if (sameEpisode && Number(existing.progress_seconds ?? 0) >= Number(row.progress_seconds ?? 0) &&
         (oldTimestamp >= newTimestamp || newTimestamp - oldTimestamp < 60)) return rows;
   }
-  const next = [row, ...rows.filter((item) => !(canonicalHistoryProvider(item.provider) === provider && item.subject_id === subjectId))];
+  const next = [row, ...rows.filter((item) => !(canonicalHistoryProvider(item.provider) === provider &&
+    item.subject_id === subjectId && Number(item.stype ?? 1) === stype))];
   return next.sort((a, b) => Number(b.timestamp ?? 0) - Number(a.timestamp ?? 0)).slice(0, 100);
 }
 
 async function upsertD1History(db: D1DatabaseLike, input: Record<string, unknown>): Promise<void> {
   const provider = canonicalHistoryProvider(input.provider);
   const subjectId = String(input.subject_id ?? '');
-  // Rust HistoryManager stores one latest-progress row per title, not one row per episode.
-  const key = JSON.stringify([provider, subjectId]);
+  const stype = Number(input.stype ?? (Number(input.season ?? 0) > 0 || Number(input.episode ?? 0) > 0 ? 2 : 1));
+  // Rust HistoryManager stores one latest-progress row per show, not one row per episode.
+  const key = JSON.stringify([provider, subjectId, stype]);
   const existing = await db.prepare(
     "SELECT payload_json FROM library_items WHERE collection = 'history' AND item_key = ?"
   ).bind(key).first<{ payload_json: string }>();
-  let row: Record<string, unknown> = { ...input, provider };
+  let row: Record<string, unknown> = { ...input, provider, stype };
   if (existing?.payload_json) {
     let previous: Record<string, unknown> | null = null;
     try {
@@ -736,14 +740,15 @@ async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>,
         !Number.isInteger(season) || season < 0 || !Number.isInteger(episode) || episode < 0) {
       return jsonError(400, 'bad_request', 'Progress, duration, season, and episode must be valid non-negative numbers.');
     }
+    const stype = Number(body.stype ?? (season > 0 || episode > 0 ? 2 : 1));
+    if (![1, 2].includes(stype)) return jsonError(400, 'bad_request', 'stype must be 1 or 2.');
     const row = {
       provider: canonicalHistoryProvider(body.provider), subject_id: body.subject_id, title: String(body.title ?? ''),
-      season, episode, timestamp: Math.floor(Date.now() / 1000),
+      season, episode, stype, timestamp: Math.floor(Date.now() / 1000),
       duration_seconds: duration === null ? null : Math.floor(duration),
       progress_seconds: completed ? (duration === null ? 0 : Math.floor(duration)) : Math.floor(position),
       completed: completed || body.completed === true,
       cover_url: body.cover_url ?? null, release_year: String(body.release_year ?? ''),
-      stype: Number(body.stype ?? (season > 0 || episode > 0 ? 2 : 1)),
       stream_filename: body.stream_filename ?? null,
     };
     if (c.env.NOVAFLIX_DB) await upsertD1History(c.env.NOVAFLIX_DB, row);
