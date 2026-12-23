@@ -2,7 +2,7 @@ import { resolvePlaybackTarget } from './playback-path';
 
 function proxyUrl(url: URL, proxyBase: string): string {
   const scheme = url.protocol === 'https:' ? 'https' : 'http';
-  const path = url.pathname.replace(/^\\/+/, '');
+  const path = url.pathname.replace(/^\/+/, '');
   return proxyBase + '/' + scheme + '/' + url.host + '/' + path + url.search;
 }
 
@@ -22,21 +22,21 @@ function rewriteUri(uri: string, proxyBase: string, baseUrl: string): string {
 }
 
 function rewriteHlsTag(line: string, proxyBase: string, baseUrl: string): string {
-  return line.replace(/\\bURI="([^"]*)"/g, (_whole, uri: string) => 'URI="' + rewriteUri(uri, proxyBase, baseUrl) + '"');
+  return line.replace(/\bURI="([^"]*)"/g, (_whole, uri: string) => 'URI="' + rewriteUri(uri, proxyBase, baseUrl) + '"');
 }
 
 export function rewriteHlsPlaylist(playlist: string, proxyBase: string, baseUrl: string): string {
   if (playlist.length > 2_000_000) throw new Error('HLS playlist exceeds the supported size.');
   const base = parseHttpUrl(baseUrl);
   if (!base) throw new Error('HLS base URL is invalid.');
-  return playlist.split(/\\r?\\n/).map((line) => {
+  return playlist.split(/\r?\n/).map((line) => {
     const trimmed = line.trim();
     if (!trimmed) return '';
     if (trimmed.startsWith('#')) return rewriteHlsTag(line, proxyBase, base.toString());
-    const leading = line.match(/^\\s*/)?.[0] ?? '';
-    const trailing = line.match(/\\s*$/)?.[0] ?? '';
+    const leading = line.match(/^\s*/)?.[0] ?? '';
+    const trailing = line.match(/\s*$/)?.[0] ?? '';
     return leading + rewriteUri(trimmed, proxyBase, base.toString()) + trailing;
-  }).join('\\n') + '\\n';
+  }).join('\n') + '\n';
 }
 
 const BARE_CODECS: ReadonlyArray<readonly [string, string]> = [
@@ -47,7 +47,7 @@ const BARE_CODECS: ReadonlyArray<readonly [string, string]> = [
 function expandBareCodecs(manifest: string): string {
   let result = manifest;
   for (const [bare, full] of BARE_CODECS) {
-    const pattern = new RegExp('codecs=(["\\'])' + bare + '\\\\1', 'g');
+    const pattern = new RegExp('codecs=(["\'])' + bare + '\\1', 'g');
     result = result.replace(pattern, 'codecs="' + full + '"');
   }
   return result;
@@ -55,9 +55,9 @@ function expandBareCodecs(manifest: string): string {
 
 export function filterDashRepresentations(manifest: string, maxHeight: number): string {
   if (!Number.isInteger(maxHeight) || maxHeight <= 0) return manifest;
-  const blocks = [...manifest.matchAll(/<Representation\\b[\\s\\S]*?(?:\\/>|<\\/Representation>)/g)];
+  const blocks = [...manifest.matchAll(/<Representation\b[\s\S]*?(?:\/>|<\/Representation>)/g)];
   const heights = blocks.map((match) => {
-    const value = /\\bheight=["'](\\d+)["']/.exec(match[0])?.[1];
+    const value = /\bheight=["'](\d+)["']/.exec(match[0])?.[1];
     return value === undefined ? null : Number(value);
   }).filter((value): value is number => value !== null);
   if (heights.length === 0) return manifest;
@@ -65,7 +65,7 @@ export function filterDashRepresentations(manifest: string, maxHeight: number): 
   let result = manifest;
   for (let index = blocks.length - 1; index >= 0; index--) {
     const match = blocks[index];
-    const height = match?.[0].match(/\\bheight=["'](\\d+)["']/)?.[1];
+    const height = match?.[0].match(/\bheight=["'](\d+)["']/)?.[1];
     if (match && height !== undefined && Number(height) > ceiling) {
       result = result.slice(0, match.index) + result.slice(match.index + match[0].length);
     }
@@ -78,8 +78,8 @@ export function rewriteDashManifest(manifest: string, proxyBase: string, targetH
   if (!targetHost) return manifest;
   let result = maxHeight ? filterDashRepresentations(manifest, maxHeight) : manifest;
   result = expandBareCodecs(result);
-  const pinnedHost = targetHost.toLowerCase().replace(/\\.$/, '');
-  result = result.replace(/https?:\\/\\/[^\\s"'<>]+/gi, (raw) => {
+  const pinnedHost = targetHost.toLowerCase().replace(/\.$/, '');
+  result = result.replace(/https?:\/\/[^\s"'<>]+/gi, (raw) => {
     const url = parseHttpUrl(raw);
     if (!url || url.hostname.toLowerCase() !== pinnedHost) return raw;
     return proxyUrl(url, proxyBase);
