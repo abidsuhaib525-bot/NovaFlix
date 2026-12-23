@@ -140,6 +140,7 @@ describe('generic playback routes', () => {
       body: JSON.stringify({
         ...sourceBody,
         url: 'https://media.example.com/dash/index.mpd',
+        subtitles: [],
         max_height: 480,
       }),
     }, bindings);
