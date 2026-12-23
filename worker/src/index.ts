@@ -73,7 +73,7 @@ function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string,
     const oldTimestamp = Number(existing.timestamp ?? 0);
     const newTimestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
     if (sameEpisode && Number(existing.progress_seconds ?? 0) >= Number(row.progress_seconds ?? 0) &&
-        newTimestamp >= oldTimestamp && newTimestamp - oldTimestamp < 60) return rows;
+        (oldTimestamp >= newTimestamp || newTimestamp - oldTimestamp < 60)) return rows;
   }
   const next = [row, ...rows.filter((item) => !(item.provider === provider && item.subject_id === subjectId))];
   return next.sort((a, b) => Number(b.timestamp ?? 0) - Number(a.timestamp ?? 0)).slice(0, 100);
@@ -102,8 +102,8 @@ async function upsertD1History(db: D1DatabaseLike, input: Record<string, unknown
       const newProgress = Number(row.progress_seconds ?? 0);
       const oldTimestamp = Number(previous.timestamp ?? 0);
       const newTimestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
-      if (sameEpisode && oldProgress >= newProgress && newTimestamp >= oldTimestamp &&
-          newTimestamp - oldTimestamp < 60) return;
+      if (sameEpisode && oldProgress >= newProgress &&
+          (oldTimestamp >= newTimestamp || newTimestamp - oldTimestamp < 60)) return;
     }
   }
   const timestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
