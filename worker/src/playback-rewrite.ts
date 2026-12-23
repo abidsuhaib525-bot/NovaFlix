@@ -3,7 +3,7 @@ import { resolvePlaybackTarget } from './playback-path';
 function proxyUrl(url: URL, proxyBase: string): string {
   const scheme = url.protocol === 'https:' ? 'https' : 'http';
   const path = url.pathname.replace(/^\\/+/, '');
-  return `${proxyBase}/${scheme}/${url.host}/${path}${url.search}${url.hash}`;
+  return proxyBase + '/' + scheme + '/' + url.host + '/' + path + url.search;
 }
 
 function parseHttpUrl(value: string, base?: string): URL | null {
@@ -22,7 +22,7 @@ function rewriteUri(uri: string, proxyBase: string, baseUrl: string): string {
 }
 
 function rewriteHlsTag(line: string, proxyBase: string, baseUrl: string): string {
-  return line.replace(/\\bURI="([^"]*)"/g, (_whole, uri: string) => `URI="${rewriteUri(uri, proxyBase, baseUrl)}"`);
+  return line.replace(/\\bURI="([^"]*)"/g, (_whole, uri: string) => 'URI="' + rewriteUri(uri, proxyBase, baseUrl) + '"');
 }
 
 export function rewriteHlsPlaylist(playlist: string, proxyBase: string, baseUrl: string): string {
@@ -35,7 +35,7 @@ export function rewriteHlsPlaylist(playlist: string, proxyBase: string, baseUrl:
     if (trimmed.startsWith('#')) return rewriteHlsTag(line, proxyBase, base.toString());
     const leading = line.match(/^\\s*/)?.[0] ?? '';
     const trailing = line.match(/\\s*$/)?.[0] ?? '';
-    return `${leading}${rewriteUri(trimmed, proxyBase, base.toString())}${trailing}`;
+    return leading + rewriteUri(trimmed, proxyBase, base.toString()) + trailing;
   }).join('\\n') + '\\n';
 }
 
@@ -47,8 +47,8 @@ const BARE_CODECS: ReadonlyArray<readonly [string, string]> = [
 function expandBareCodecs(manifest: string): string {
   let result = manifest;
   for (const [bare, full] of BARE_CODECS) {
-    const pattern = new RegExp(`codecs=(['"])${bare}\\1`, 'g');
-    result = result.replace(pattern, `codecs="${full}"`);
+    const pattern = new RegExp('codecs=(["\\'])' + bare + '\\\\1', 'g');
+    result = result.replace(pattern, 'codecs="' + full + '"');
   }
   return result;
 }
@@ -86,10 +86,10 @@ export function rewriteDashManifest(manifest: string, proxyBase: string, targetH
   });
   const subtitle = subtitleUrls[0];
   if (subtitle && result.includes('</Period>')) {
-    const url = `${proxyBase}/sub/${encodeURIComponent(subtitle)}`;
+    const url = proxyBase + '/sub/' + encodeURIComponent(subtitle);
     const clean = subtitle.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
     const mime = clean.endsWith('.vtt') ? 'text/vtt' : clean.endsWith('.ass') || clean.endsWith('.ssa') ? 'text/x-ssa' : 'application/x-subrip';
-    const block = `<AdaptationSet contentType="text" mimeType="${mime}" lang="en"><Role schemeIdUri="urn:mpeg:dash:role:2011" value="subtitle"/><Representation id="sub_en" bandwidth="1000"><BaseURL>${url}</BaseURL></Representation></AdaptationSet></Period>`;
+    const block = '<AdaptationSet contentType="text" mimeType="' + mime + '" lang="en"><Role schemeIdUri="urn:mpeg:dash:role:2011" value="subtitle"/><Representation id="sub_en" bandwidth="1000"><BaseURL>' + url + '</BaseURL></Representation></AdaptationSet></Period>';
     result = result.replace('</Period>', block);
   }
   return result;
