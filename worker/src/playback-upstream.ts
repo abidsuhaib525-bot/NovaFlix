@@ -50,6 +50,142 @@ export function buildPlaybackRequestHeaders(
   return headers;
 }
 
+const DASH_RANGE_CHUNK_BYTES = 95 * 1024;
+const DASH_RANGE_CONCURRENCY = 6;
+const MAX_DASH_SEGMENT_BYTES = 16 * 1024 * 1024;
+
+async function readLimitedBody(response: Response, limit: number): Promise<Uint8Array | null> {
+  const declared = response.headers.get('content-length');
+  if (declared !== null) {
+    const size = Number(declared);
+    if (!Number.isSafeInteger(size) || size < 0 || size > limit) {
+      try { await response.body?.cancel(); } catch { /* best-effort cleanup */ }
+      return null;
+    }
+  }
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch { /* best-effort cleanup */ }
+    return null;
+  }
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+
+function parseContentRange(value: string | null): { start: number; end: number; total: number } | null {
+  const match = value?.match(/^bytes (\\d+)-(\\d+)\\/(\\d+)$/);
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = Number(match[3]);
+  if (![start, end, total].every(Number.isSafeInteger) || start < 0 || end < start ||
+      total <= end || total > MAX_DASH_SEGMENT_BYTES) return null;
+  return { start, end, total };
+}
+
+/**
+ * Reassemble large CMAF segments from bounded parallel byte ranges. This
+ * mirrors the Rust CDN workaround while validating every returned range
+ * before joining bytes, so short or overlapping chunks cannot corrupt output.
+ */
+export async function fetchPlaybackSegmentChunked(
+  session: PlaybackSessionRecord,
+  target: ResolvedPlaybackTarget,
+  fetcher: typeof fetch = fetch,
+): Promise<PlaybackUpstreamResult> {
+  const firstEnd = DASH_RANGE_CHUNK_BYTES - 1;
+  const first = await fetchPlaybackUpstream(
+    session, target, 'GET', `bytes=0-${firstEnd}`, fetcher,
+  );
+  if (!first.ok) return first;
+  if (!first.response.ok) return first;
+  if (first.response.status !== 206) {
+    const bytes = await readLimitedBody(first.response, MAX_DASH_SEGMENT_BYTES);
+    if (bytes === null) return { ok: false, status: 502, error: 'DASH segment exceeded the 16 MiB safety limit.' };
+    const headers = new Headers(first.headers);
+    headers.set('content-type', 'video/iso.segment');
+    headers.set('content-length', String(bytes.byteLength));
+    return { ok: true, response: new Response(bytes, { status: 200, headers }), headers };
+  }
+
+  const firstRange = parseContentRange(first.response.headers.get('content-range'));
+  const firstBytes = await readLimitedBody(first.response, DASH_RANGE_CHUNK_BYTES);
+  if (!firstRange || firstRange.start !== 0 || firstRange.end - firstRange.start + 1 !== firstBytes?.byteLength ||
+      !firstBytes || firstBytes.byteLength === 0) {
+    return { ok: false, status: 502, error: 'Upstream returned an invalid initial DASH byte range.' };
+  }
+  if (firstRange.total === firstBytes.byteLength) {
+    const headers = new Headers(first.headers);
+    headers.set('content-type', 'video/iso.segment');
+    headers.set('content-length', String(firstBytes.byteLength));
+    return { ok: true, response: new Response(firstBytes, { status: 200, headers }), headers };
+  }
+
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let start = firstBytes.byteLength; start < firstRange.total; start += DASH_RANGE_CHUNK_BYTES) {
+    ranges.push({ start, end: Math.min(start + DASH_RANGE_CHUNK_BYTES - 1, firstRange.total - 1) });
+  }
+  const chunks: Uint8Array[] = [firstBytes];
+  for (let offset = 0; offset < ranges.length; offset += DASH_RANGE_CONCURRENCY) {
+    const batch = ranges.slice(offset, offset + DASH_RANGE_CONCURRENCY);
+    const results = await Promise.all(batch.map(async ({ start, end }) => {
+      const part = await fetchPlaybackUpstream(
+        session, target, 'GET', `bytes=${start}-${end}`, fetcher,
+      );
+      if (!part.ok || !part.response.ok || part.response.status !== 206) {
+        if (part.ok) {
+          try { await part.response.body?.cancel(); } catch { /* best-effort cleanup */ }
+        }
+        return null;
+      }
+      const contentRange = parseContentRange(part.response.headers.get('content-range'));
+      const bytes = await readLimitedBody(part.response, DASH_RANGE_CHUNK_BYTES);
+      if (!contentRange || contentRange.start !== start || contentRange.end !== end ||
+          contentRange.total !== firstRange.total || !bytes ||
+          bytes.byteLength !== end - start + 1) return null;
+      return bytes;
+    }));
+    if (results.some((part) => part === null)) {
+      return { ok: false, status: 502, error: 'Upstream returned an incomplete or inconsistent DASH byte range.' };
+    }
+    chunks.push(...results as Uint8Array[]);
+  }
+
+  const assembled = new Uint8Array(firstRange.total);
+  let position = 0;
+  for (const chunk of chunks) {
+    assembled.set(chunk, position);
+    position += chunk.byteLength;
+  }
+  if (position !== firstRange.total) {
+    return { ok: false, status: 502, error: 'DASH segment assembly did not match the advertised length.' };
+  }
+  const headers = new Headers(first.headers);
+  headers.set('content-type', 'video/iso.segment');
+  headers.set('content-length', String(assembled.byteLength));
+  headers.set('accept-ranges', 'bytes');
+  return { ok: true, response: new Response(assembled, { status: 200, headers }), headers };
+}
+
 /**
  * Fetch one already-authorized target. Redirects are deliberately not followed:
  * a 3xx response is surfaced as a gateway error until redirect targets can be
