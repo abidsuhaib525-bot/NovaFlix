@@ -150,9 +150,9 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
 }
 
 /**
- * Durable Object session storage primitive. It is intentionally not bound to
- * an HTTP route yet: session creation and proxy handlers remain 501 until the
- * complete upstream fetch/rewrite path is implemented and reviewed.
+ * Durable Object session storage primitive. Public route wiring is handled by
+ * the Worker entrypoint; the separate registry object enforces the global
+ * eight-session soft cap across these per-session objects.
  */
 export class PlaybackSessionDurableObject {
   constructor(private readonly state: PlaybackObjectState, private readonly env: PlaybackSessionEnv) {}
@@ -236,12 +236,13 @@ export class PlaybackSessionRegistryDurableObject {
       }
       const now = Date.now();
       const entries = await this.readEntries();
+      const expired = entries.filter((entry) => now - entry.last_activity_at >= IDLE_TTL_MS);
       const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS && entry.session_id !== body.session_id);
       active.push({ session_id: body.session_id, last_activity_at: now });
       const evicted = active.splice(0, Math.max(0, active.length - MAX_ACTIVE_SESSIONS));
       await this.state.storage.put(REGISTRY_KEY, active);
       await this.state.storage.setAlarm(now + IDLE_TTL_MS);
-      await this.deleteSessions(evicted.map((entry) => entry.session_id));
+      await this.deleteSessions([...expired, ...evicted].map((entry) => entry.session_id));
       return json(200, { ok: true, active_sessions: active.length, evicted: evicted.length });
     }
     if (url.pathname === '/touch' && request.method === 'POST') {
