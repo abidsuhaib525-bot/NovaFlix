@@ -273,6 +273,45 @@ describe('playback session Durable Object primitive', () => {
     expect(recent.status).toBe(200);
   });
 
+  it('coordinates one in-flight fetch per cached DASH segment', async () => {
+    const fixture = makeObject();
+    await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sessionBody),
+    }));
+    const url = 'https://media.example.com/dash/seg-1.m4s';
+    const first = await fixture.object.fetch(new Request('https://do.internal/cache/claim', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url, token: 'leader-token' }),
+    }));
+    expect(first.status).toBe(200);
+    await expect(first.json()).resolves.toMatchObject({ claimed: true });
+
+    const second = await fixture.object.fetch(new Request('https://do.internal/cache/claim', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url, token: 'follower-token' }),
+    }));
+    expect(second.status).toBe(202);
+    await expect(second.json()).resolves.toMatchObject({ claimed: false });
+
+    const wrongRelease = await fixture.object.fetch(new Request('https://do.internal/cache/release', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url, token: 'follower-token' }),
+    }));
+    await expect(wrongRelease.json()).resolves.toMatchObject({ released: false });
+
+    const release = await fixture.object.fetch(new Request('https://do.internal/cache/release', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url, token: 'leader-token' }),
+    }));
+    await expect(release.json()).resolves.toMatchObject({ released: true });
+
+    const retry = await fixture.object.fetch(new Request('https://do.internal/cache/claim', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url, token: 'follower-token' }),
+    }));
+    await expect(retry.json()).resolves.toMatchObject({ claimed: true });
+  });
+
   it('rejects cross-host, non-DASH, and oversized cache entries', async () => {
     const fixture = makeObject();
     await fixture.object.fetch(new Request('https://do.internal/session', {
