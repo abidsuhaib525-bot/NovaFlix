@@ -2,7 +2,7 @@ import { resolvePlaybackTarget } from './playback-path';
 
 function proxyUrl(url: URL, proxyBase: string): string {
   const scheme = url.protocol === 'https:' ? 'https' : 'http';
-  const path = url.pathname.replace(/^\/+/, '');
+  const path = url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname;
   return proxyBase + '/' + scheme + '/' + url.host + '/' + path + url.search;
 }
 
