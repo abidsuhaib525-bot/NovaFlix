@@ -2,7 +2,7 @@
 
 ## Status
 
-This is the implementation design and acceptance checklist. The Worker now has Durable Object-backed session creation and GET/HEAD proxy routes, composed path authorization/upstream-fetch/manifest-rewrite handling, and mocked-upstream integration tests. This is not a claim of production readiness: the owner-approved hostname list is not configured, no live-provider testing or deployment has been performed, DNS destination safety still requires owner review, and the global eight-session cap/cache/prefetch parity is incomplete.
+This is the implementation design and acceptance checklist. The Worker now has Durable Object-backed session creation and GET/HEAD proxy routes, composed path authorization/upstream-fetch/manifest-rewrite handling, a global eight-session registry, bounded DASH segment caching, cross-isolate fetch coordination, and parallel range assembly. Unit tests use mocked upstream responses; a separate Cloudflare `workerd` suite exercises real local SQLite-backed Durable Objects, cache persistence across forced eviction, session-cap enforcement, and idle-alarm expiry. This is not a claim of production readiness: the owner-approved hostname list is not configured, live-provider testing and deployment have not been performed, and DNS destination safety still requires owner review. Speculative prefetch remains disabled to match Rust's current zero-lookahead setting.
 
 ## Rust contract to preserve
 
@@ -38,7 +38,7 @@ Use one Durable Object instance per opaque session ID:
 2. Create the session only after validating the request body, source URL, provider enum, upstream hostname, subtitle URLs, header names/values, and numeric limits.
 3. Generate a cryptographically random 128-bit session ID using Web Crypto. Route session requests to the Durable Object selected by that ID.
 4. Store the immutable session configuration in Durable Object storage: provider, target URL, target hostname, approved subtitle URLs/hosts, bounded auth headers, source label, max height, and created/last-activity timestamps.
-5. Keep caches in memory only. Losing a cache after eviction or restart must affect performance, not correctness.
+5. Keep the bounded, session-local DASH segment cache in Durable Object storage, with segment bodies and metadata in separate keys. Cache loss or eviction must affect performance, not authorization or correctness.
 6. Refresh last activity on successful session lookup and use a Durable Object alarm to expire idle sessions after ten minutes. Do not depend on Worker process memory or a global map.
 7. Keep the opaque session ID as a bearer capability, matching the current Rust model. Never log it, upstream signed query strings, or auth-header values.
 
@@ -70,8 +70,9 @@ The current URL validator does not provide DNS-rebinding protection by itself. T
 4. [x] Compose bounded upstream fetches, safe response headers, byte ranges, and subtitle handling.
 5. [x] Connect DASH and HLS rewriting with relative, absolute, protocol-relative, and query-bearing reference tests.
 6. [x] Add ten-minute idle expiry and alarm behavior with missing, expired, and active-session tests.
-7. [ ] Expand integration testing with a local mock HTTP server/runtime for redirects, streaming size limits, and realistic upstream failure behavior; current tests use mocked fetch responses.
-8. [x] Replace the 501 playback route handlers with the Durable Object-backed implementation.
+7. [x] Add a Cloudflare `workerd` runtime suite for real Durable Object storage, 4 MiB cache writes, forced eviction/recovery, the global session cap, and idle alarms.
+8. [ ] Add a local mock upstream service for redirect, streaming-size-limit, and realistic upstream failure tests; current upstream handler tests still use mocked fetch responses.
+9. [x] Replace the 501 playback route handlers with the Durable Object-backed implementation.
 
 Do not add an unrestricted `?url=` proxy route. Do not enable a provider merely because the proxy can technically fetch its URL. Provider availability and source authorization remain separate gates.
 
@@ -80,7 +81,7 @@ Do not add an unrestricted `?url=` proxy route. Do not enable a provider merely 
 Generic playback is not complete until all of the following are true:
 
 - [x] The Rust request and response contract is represented in Worker tests, including provider aliases, subtitle-track objects, and a browser-facing response that omits provider auth headers.
-- [ ] Session and cache state survive real Durable Object instance eviction and expire correctly; unit tests currently cover persisted storage behavior and alarm expiry using mock Durable Object state.
+- [x] Session and cache state survive forced Durable Object eviction in local `workerd`; the idle alarm expires a session whose activity timestamp has elapsed.
 - [x] Source and subtitle host checks are enforced at creation and on every proxied reference.
 - [x] Upstream redirects are rejected, so they cannot escape the allowlist.
 - [x] No provider auth header crosses host boundaries; subtitle requests receive only User-Agent and Referer.
@@ -92,7 +93,8 @@ Generic playback is not complete until all of the following are true:
 - [x] Add bounded per-session DASH segment caching: 10 entries, 4 MiB per entry, 8 MiB per session; with the eight-session cap, the theoretical aggregate cache ceiling is 64 MiB.
 - [x] Add transactional per-session Durable Object fetch claims so concurrent Worker isolates coordinate one in-flight segment request; followers poll for a cached result and retry the claim for up to 15 seconds.
 - [x] Port Rust's 95 KiB parallel range assembly for DASH segments, with at most six concurrent requests and a 50-range request ceiling (about 4.64 MiB at 95 KiB per range); validate every returned Content-Range and exact chunk length.
-- [ ] Real Durable Object eviction/restart tests and real Cloudflare integration tests remain outstanding.
+- [x] Local `workerd` integration tests cover Durable Object eviction/recovery, SQLite-backed cache values, registry enforcement, and alarm expiry.
+- [ ] Hosted Cloudflare environment testing and owner-approved upstream integration remain outstanding.
 - [ ] Deployment and live-provider testing remain owner-controlled.
 
 The playback routes are now implemented in the migration branch, but they must not be treated as production-ready until the outstanding owner-controlled and integration-testing criteria are complete.
