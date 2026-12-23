@@ -7,9 +7,9 @@ const MAX_HEADER_VALUE_LENGTH = 4096;
 const SUPPORTED_PROVIDERS = new Set([
   'moviebox', 'fourkhdhub', 'bdix_circleftp', 'bdix_dhakaflix', 'addons', 'dramachi',
 ]);
-const BLOCKED_HEADERS = new Set([
-  'cookie', 'host', 'connection', 'content-length', 'transfer-encoding',
-  'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip',
+const ALLOWED_HEADERS = new Set([
+  'user-agent', 'referer', 'origin', 'accept', 'accept-language',
+  'x-client-token', 'x-tr-signature',
 ]);
 
 export interface PlaybackSubtitleRecord {
@@ -63,7 +63,7 @@ function normalizeHeaders(value: unknown): Array<[string, string]> | null {
     const [rawName, rawValue] = entry;
     if (typeof rawName !== 'string' || typeof rawValue !== 'string') return null;
     const name = rawName.trim().toLowerCase();
-    if (!/^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) || BLOCKED_HEADERS.has(name)) return null;
+    if (!/^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) || !ALLOWED_HEADERS.has(name)) return null;
     if (!rawValue || rawValue.length > MAX_HEADER_VALUE_LENGTH || /[\r\n\0]/.test(rawValue)) return null;
     result.push([name, rawValue]);
   }
