@@ -62,6 +62,15 @@ describe('API wire contract: playback route availability', () => {
   });
 });
 
+describe('API wire contract: empty search suggestions', () => {
+  it('returns an empty JSON array for an empty query, matching the Rust API', async () => {
+    const response = await app.request('/api/search/suggest?q=', {}, env);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    await expect(response.json()).resolves.toEqual([]);
+  });
+});
+
 describe('API wire contract: search validation errors', () => {
   it.each([
     {
