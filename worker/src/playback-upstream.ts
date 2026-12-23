@@ -92,7 +92,7 @@ async function readLimitedBody(response: Response, limit: number): Promise<Uint8
 }
 
 function parseContentRange(value: string | null): { start: number; end: number; total: number } | null {
-  const match = value?.match(/^bytes (\\d+)-(\\d+)\\/(\\d+)$/);
+  const match = value?.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
   if (!match) return null;
   const start = Number(match[1]);
   const end = Number(match[2]);
