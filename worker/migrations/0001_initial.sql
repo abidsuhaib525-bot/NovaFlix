@@ -1,6 +1,7 @@
 -- NovaFlix Worker persistence schema.
--- History is keyed per provider/title/season/episode. Favourites are toggled
--- atomically through the enabled flag and a unique collection/item key.
+-- History stores the latest progress row per provider/title, matching the
+-- Rust HistoryManager. Favourites are toggled atomically through the enabled
+-- flag and a unique collection/item key.
 
 CREATE TABLE IF NOT EXISTS library_items (
   collection TEXT NOT NULL CHECK (collection IN ('history', 'favorites')),
