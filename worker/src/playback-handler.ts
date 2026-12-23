@@ -182,7 +182,9 @@ export async function handlePlaybackProxyRequest(
         await cache.put(target.url, headers.get('content-type') || 'application/octet-stream', bytes);
       } catch { /* the fetched segment remains playable if cache storage is unavailable */ }
       headers.set('content-length', String(bytes.byteLength));
-      return new Response(bytes, { status: 200, headers });
+      const responseBody = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(responseBody).set(bytes);
+      return new Response(responseBody, { status: 200, headers });
     }
   }
   return new Response(upstream.response.body, { status: upstream.response.status, headers });
