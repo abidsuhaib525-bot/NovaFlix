@@ -9,6 +9,14 @@
     "binding": "ASSETS",
     "run_worker_first": true
   },
+  "durable_objects": {
+    "bindings": [
+      { "name": "PLAYBACK_SESSIONS", "class_name": "PlaybackSessionDurableObject" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PlaybackSessionDurableObject"] }
+  ],
   // After creating the D1 database, add its generated database_id here:
   // "d1_databases": [
   //   { "binding": "NOVAFLIX_DB", "database_name": "novaflix", "database_id": "YOUR_DATABASE_ID", "migrations_dir": "migrations" }
