@@ -5,13 +5,17 @@ function makeObject(allowedHosts = 'media.example.com, captions.example.net') {
   const values = new Map<string, unknown>();
   let alarmAt: number | Date | undefined;
   let alarmDeleted = false;
+  const storage = {
+    get: async <T>(key: string) => values.get(key) as T | undefined,
+    put: async <T>(key: string, value: T) => { values.set(key, value); },
+    delete: async (key: string) => values.delete(key),
+    setAlarm: async (value: number | Date) => { alarmAt = value; },
+    deleteAlarm: async () => { alarmDeleted = true; alarmAt = undefined; },
+  };
   const state = {
     storage: {
-      get: async <T>(key: string) => values.get(key) as T | undefined,
-      put: async <T>(key: string, value: T) => { values.set(key, value); },
-      delete: async (key: string) => values.delete(key),
-      setAlarm: async (value: number | Date) => { alarmAt = value; },
-      deleteAlarm: async () => { alarmDeleted = true; alarmAt = undefined; },
+      ...storage,
+      transaction: async <T>(closure: (transaction: typeof storage) => Promise<T>) => closure(storage),
     },
   };
   const object = new PlaybackSessionDurableObject(state, { PLAYBACK_ALLOWED_HOSTS: allowedHosts });
