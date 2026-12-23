@@ -140,6 +140,22 @@ describe('composed playback proxy handler', () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
+  it('rejects segments that would exceed the Worker external-subrequest budget', async () => {
+    const fetcher = vi.fn(async () => new Response(new Uint8Array(95 * 1024).buffer as ArrayBuffer, {
+      status: 206,
+      headers: {
+        'content-range': `bytes 0-${95 * 1024 - 1}/${95 * 1024 * 50 + 1}`,
+        'content-length': String(95 * 1024),
+      },
+    }));
+    const response = await handlePlaybackProxyRequest(
+      'GET', '/https/media.example.com/dash/large-segment.m4s', undefined,
+      session, proxyBase, fetcher,
+    );
+    expect(response.status).toBe(502);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it('rejects inconsistent DASH range responses instead of serving corrupted media', async () => {
     const fetcher = vi.fn(async () => new Response(new Uint8Array(100).buffer as ArrayBuffer, {
       status: 206,
