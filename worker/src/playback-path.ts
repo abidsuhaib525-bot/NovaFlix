@@ -42,7 +42,7 @@ export function resolvePlaybackTarget(
     if (!decoded) return null;
     rawTarget = decoded;
   } else {
-    const match = /^\\/(https|http)\\/([^/?#]+)(?:\\/([^#]*))?$/.exec(pathAndQuery);
+    const match = /^\/(https|http)\/([^/?#]+)(?:\/([^#]*))?$/.exec(pathAndQuery);
     if (!match) return null;
     const scheme = match[1];
     const authority = match[2];
@@ -63,9 +63,9 @@ export function resolvePlaybackTarget(
 
   const host = target.hostname.toLowerCase();
   const allowedHosts = new Set([
-    session.target_host.toLowerCase().replace(/\\.$/, ''),
+    session.target_host.toLowerCase().replace(/\.$/, ''),
     ...session.subtitle_urls.map((entry) => {
-      try { return new URL(entry).hostname.toLowerCase().replace(/\\.$/, ''); }
+      try { return new URL(entry).hostname.toLowerCase().replace(/\.$/, ''); }
       catch { return ''; }
     }),
   ]);
