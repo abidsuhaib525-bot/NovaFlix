@@ -78,7 +78,7 @@ function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string,
   const provider = canonicalHistoryProvider(input.provider);
   const subjectId = String(input.subject_id ?? '');
   const existing = rows.find((item) => canonicalHistoryProvider(item.provider) === provider && item.subject_id === subjectId);
-  const row = { ...input, provider };
+  const row: Record<string, unknown> = { ...input, provider };
   if (existing) {
     if (row.cover_url == null && existing.cover_url != null) row.cover_url = existing.cover_url;
     const sameEpisode = Number(existing.season ?? 0) === Number(row.season ?? 0) &&
@@ -100,7 +100,7 @@ async function upsertD1History(db: D1DatabaseLike, input: Record<string, unknown
   const existing = await db.prepare(
     "SELECT payload_json FROM library_items WHERE collection = 'history' AND item_key = ?"
   ).bind(key).first<{ payload_json: string }>();
-  let row = { ...input, provider };
+  let row: Record<string, unknown> = { ...input, provider };
   if (existing?.payload_json) {
     let previous: Record<string, unknown> | null = null;
     try {
