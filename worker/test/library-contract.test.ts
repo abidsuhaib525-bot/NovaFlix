@@ -330,6 +330,38 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('canonicalizes provider aliases when upserting and deleting history', async () => {
+    const values = new Map<string, string>([[
+      'history:v1',
+      JSON.stringify([{
+        provider: 'fourkhdhub', subject_id: 'series-1', title: 'Example Series',
+        season: 1, episode: 1, timestamp: 100, progress_seconds: 30,
+      }]),
+    ]]);
+    const env = {
+      NOVAFLIX_KV: {
+        get: async (key: string) => values.get(key) ?? null,
+        put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+        delete: async (key: string) => { values.delete(key); },
+      },
+    };
+    const saved = await request('/api/history', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: ' 4KHDHub ', subject_id: 'series-1', title: 'Example Series',
+        season: 1, episode: 2, timestamp: 200, progress_seconds: 90,
+      }),
+    }, env);
+    expect(saved.status).toBe(200);
+    const rows = JSON.parse(values.get('history:v1') ?? '[]') as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ provider: 'fourkhdhub', subject_id: 'series-1', episode: 2 });
+
+    const deleted = await request('/api/history/4khdhub/series-1', { method: 'DELETE' }, env);
+    expect(deleted.status).toBe(200);
+    expect(JSON.parse(values.get('history:v1') ?? '[]')).toEqual([]);
+  });
+
   it('returns 400 for malformed progress JSON instead of a storage error', async () => {
     const response = await request('/api/history/progress', {
       method: 'POST',
