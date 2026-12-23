@@ -103,4 +103,34 @@ describe('playback session Durable Object primitive', () => {
     expect(fixture.values.has('session:v1')).toBe(false);
     expect(fixture.alarmDeleted).toBe(true);
   });
+
+  it('refreshes idle expiry when an active session is read', async () => {
+    const fixture = makeObject();
+    const now = Date.now();
+    const active: PlaybackSessionRecord = {
+      provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
+      headers: [], subtitle_urls: [], source_label: 'Direct', max_height: null,
+      created_at: now - 9 * 60 * 1000, last_activity_at: now - 9 * 60 * 1000,
+    };
+    fixture.values.set('session:v1', active);
+    const response = await fixture.object.fetch(new Request('https://do.internal/session'));
+    expect(response.status).toBe(200);
+    expect(fixture.alarmAt).toBeGreaterThan(now + 9 * 60 * 1000);
+    const body = await response.json() as { session: PlaybackSessionRecord };
+    expect(body.session.last_activity_at).toBeGreaterThan(active.last_activity_at);
+  });
+
+  it('rejects CR/LF header injection and out-of-range quality values', async () => {
+    const fixture = makeObject();
+    for (const body of [
+      { ...sessionBody, headers: [['Referer', 'https://media.example.com/\\r\\nHost: evil.example']] },
+      { ...sessionBody, max_height: 99999 },
+    ]) {
+      const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }));
+      expect(response.status).toBe(400);
+    }
+  });
+
 });
