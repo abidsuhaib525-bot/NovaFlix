@@ -13,6 +13,7 @@ const session: PlaybackSessionRecord = {
     ['x-client-token', 'secret-token'],
   ],
   subtitle_urls: ['https://captions.example.net/en.vtt'],
+  subtitles: [],
   source_label: 'Test',
   max_height: null,
   created_at: 1,
