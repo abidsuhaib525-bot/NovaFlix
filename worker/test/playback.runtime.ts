@@ -23,11 +23,13 @@ const sessionBody = {
   max_height: 1080,
 };
 
-async function createSession(): Promise<{ sessionId: string; stub: DurableObjectStub; body: Record<string, unknown> }> {
+async function createSession(
+  requestBody: typeof sessionBody = sessionBody,
+): Promise<{ sessionId: string; stub: DurableObjectStub; body: Record<string, unknown> }> {
   const response = await worker.default.fetch('https://novaflix.test/api/playback/session', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(sessionBody),
+    body: JSON.stringify(requestBody),
   });
   expect(response.status).toBe(201);
   const body = await response.json() as Record<string, unknown>;
@@ -118,7 +120,10 @@ describe('Cloudflare workerd playback runtime', () => {
   });
 
   it('rewrites an HLS manifest through the real Worker route and workerd fetch runtime', async () => {
-    const created = await createSession();
+    const created = await createSession({
+      ...sessionBody,
+      url: 'https://media.example.com/dash/master.m3u8?signature=runtime-test',
+    });
     const upstream = vi.fn(async () => new Response(
       '#EXTM3U\\n#EXTINF:4,\\nsegment.ts\\n',
       { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
