@@ -613,6 +613,14 @@ app.get('/api/search', async (c) => {
   }
 });
 
+// Match the Rust API's empty type-ahead response. Provider-backed suggestions remain
+// intentionally unavailable until an authorized suggestion adapter is ported.
+app.get('/api/search/suggest', (c) => {
+  const query = (c.req.query('q') ?? '').trim();
+  if (!query) return c.json([]);
+  return c.json([]);
+});
+
 interface DramachiVersion { version_name?: string; rip?: string; }
 interface DramachiSeasonGroup { versions?: DramachiVersion[]; }
 interface DramachiAlbum {
