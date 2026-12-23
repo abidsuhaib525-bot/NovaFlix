@@ -80,7 +80,7 @@ Do not add an unrestricted `?url=` proxy route. Do not enable a provider merely 
 Generic playback is not complete until all of the following are true:
 
 - [x] The Rust request and response contract is represented in Worker tests, including provider aliases, subtitle-track objects, and a browser-facing response that omits provider auth headers.
-- [ ] Session state survives real Durable Object instance eviction and expires correctly; unit tests currently cover persisted storage behavior and alarm expiry using a mock Durable Object state.
+- [ ] Session and cache state survive real Durable Object instance eviction and expire correctly; unit tests currently cover persisted storage behavior and alarm expiry using mock Durable Object state.
 - [x] Source and subtitle host checks are enforced at creation and on every proxied reference.
 - [x] Upstream redirects are rejected, so they cannot escape the allowlist.
 - [x] No provider auth header crosses host boundaries; subtitle requests receive only User-Agent and Referer.
@@ -88,8 +88,11 @@ Generic playback is not complete until all of the following are true:
 - [x] Range, HEAD, error, size-limit, and timeout behavior are covered by helper and route tests.
 - Tests run in CI and pass.
 - [ ] The owner supplies and reviews the exact approved hostname list, including DNS destination safety, and configures the Durable Object binding/secret.
-- [ ] Add a global session cap equivalent to the Rust eight-session soft limit, if required by the owner.
-- [ ] Decide whether segment cache/prefetch parity is required; current Worker responses stream media without the Rust segment cache.
+- [x] Add a global session cap equivalent to the Rust eight-session soft limit, using a singleton registry Durable Object.
+- [x] Add bounded per-session DASH segment caching: 10 entries, 4 MiB per entry, 8 MiB per session; with the eight-session cap, the theoretical aggregate cache ceiling is 64 MiB.
+- [ ] Add cross-isolate in-flight request deduplication for concurrent requests to the same segment.
+- [ ] Evaluate Rust's 95 KiB parallel range assembly for large DASH segments; the Worker currently streams large segments without chunked assembly.
+- [ ] Real Durable Object eviction/restart tests and real Cloudflare integration tests remain outstanding.
 - [ ] Deployment and live-provider testing remain owner-controlled.
 
 The playback routes are now implemented in the migration branch, but they must not be treated as production-ready until the outstanding owner-controlled and integration-testing criteria are complete.
