@@ -70,11 +70,35 @@ function normalizeHeaders(value: unknown): Array<[string, string]> | null {
   return result;
 }
 
+function canonicalPlaybackProvider(value: string): string | null {
+  switch (value.trim().toLowerCase()) {
+    case 'moviebox': case 'movie_box': return 'moviebox';
+    case '4khdhub': case 'fourkhdhub': case 'four_k_hd_hub': return 'fourkhdhub';
+    case 'bdix_circleftp': case 'bdix_circle_ftp': return 'bdix_circleftp';
+    case 'bdix_dhakaflix': case 'bdix_dhaka_flix': return 'bdix_dhakaflix';
+    case 'addons': case 'addon': return 'addons';
+    case 'dramachi': return 'dramachi';
+    default: return null;
+  }
+}
+
+function providerLabel(provider: string): string {
+  switch (provider) {
+    case 'moviebox': return 'MovieBox';
+    case 'fourkhdhub': return '4KHDHub';
+    case 'bdix_circleftp': return 'CircleFTP (BDIX)';
+    case 'bdix_dhakaflix': return 'DhakaFlix (BDIX)';
+    case 'addons': return 'Addons';
+    case 'dramachi': return 'Dramachi';
+    default: return 'Direct';
+  }
+}
+
 function parseSessionInput(value: unknown, allowedHosts: string[], now: number): PlaybackSessionRecord | null {
   if (!isRecord(value) || typeof value.provider !== 'string' || !value.provider.trim() ||
       typeof value.url !== 'string') return null;
-  const provider = value.provider.trim().toLowerCase();
-  if (!SUPPORTED_PROVIDERS.has(provider)) return null;
+  const provider = canonicalPlaybackProvider(value.provider);
+  if (!provider || !SUPPORTED_PROVIDERS.has(provider)) return null;
   const source = validatePlaybackSource(value.url, allowedHosts.join(','));
   if (!source) return null;
   const sourceUrl = new URL(source);
@@ -118,8 +142,8 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
     headers,
     subtitle_urls: subtitleUrls,
     subtitles,
-    source_label: typeof value.source_label === 'string' ? value.source_label : 'Direct',
-    max_height: typeof value.max_height === 'number' ? value.max_height : null,
+    source_label: typeof value.source_label === 'string' ? value.source_label : providerLabel(provider),
+    max_height: typeof value.max_height === 'number' && value.max_height > 0 ? value.max_height : null,
     created_at: now,
     last_activity_at: now,
   };
