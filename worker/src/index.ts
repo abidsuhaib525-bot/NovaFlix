@@ -704,6 +704,10 @@ app.post('/api/history', async (c) => {
     if (!Number.isInteger(season) || season < 0 || !Number.isInteger(episode) || episode < 0) {
       return jsonError(400, 'bad_request', 'season and episode must be non-negative whole numbers.');
     }
+    const stype = Number(row.stype ?? (season > 0 || episode > 0 ? 2 : 1));
+    if (![1, 2].includes(stype)) return jsonError(400, 'bad_request', 'stype must be 1 or 2.');
+    row.provider = canonicalHistoryProvider(row.provider);
+    row.stype = stype;
     row.season = season;
     row.episode = episode;
     if (c.env.NOVAFLIX_DB) await upsertD1History(c.env.NOVAFLIX_DB, row);
