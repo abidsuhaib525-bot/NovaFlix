@@ -136,17 +136,20 @@ describe('Cloudflare workerd playback runtime', () => {
 
   it('rejects upstream redirects in the actual Worker route without following them', async () => {
     const created = await createSession();
-    const upstream = vi.fn(async (_input: RequestInfo | URL, _options?: RequestInit) => new Response(null, {
-      status: 302,
-      headers: { location: 'https://evil.example/redirect-target.m3u8' },
-    }));
+    let capturedOptions: RequestInit | undefined;
+    const upstream = vi.fn(async (_input: RequestInfo | URL, options?: RequestInit) => {
+      capturedOptions = options;
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://evil.example/redirect-target.m3u8' },
+      });
+    });
     vi.stubGlobal('fetch', upstream);
 
     const response = await worker.default.fetch(created.body.manifest_url as string);
     expect(response.status).toBe(502);
     expect(upstream).toHaveBeenCalledOnce();
-    const options = upstream.mock.calls[0]?.[1] as RequestInit | undefined;
-    expect(options?.redirect).toBe('manual');
+    expect(capturedOptions?.redirect).toBe('manual');
   });
 
   it('runs the Durable Object idle alarm in workerd and expires an idle session', async () => {
