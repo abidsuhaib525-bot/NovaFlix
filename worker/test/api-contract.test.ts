@@ -62,12 +62,15 @@ describe('API wire contract: playback route availability', () => {
   });
 });
 
+import emptySuggestions from '../../contracts/api/search-suggestions-empty.json';
+
+// Both Rust and Worker tests consume this fixture so their wire contract cannot drift.
 describe('API wire contract: empty search suggestions', () => {
-  it('returns an empty JSON array for an empty query, matching the Rust API', async () => {
-    const response = await app.request('/api/search/suggest?q=', {}, env);
-    expect(response.status).toBe(200);
+  it('matches the shared cross-runtime fixture', async () => {
+    const response = await app.request(emptySuggestions.request.path, {}, env);
+    expect(response.status).toBe(emptySuggestions.response.status);
     expect(response.headers.get('content-type')).toContain('application/json');
-    await expect(response.json()).resolves.toEqual([]);
+    await expect(response.json()).resolves.toEqual(emptySuggestions.response.body);
   });
 });
 
