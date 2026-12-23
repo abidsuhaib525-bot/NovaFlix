@@ -22,7 +22,7 @@ function rewriteUri(uri: string, proxyBase: string, baseUrl: string): string {
 }
 
 function rewriteHlsTag(line: string, proxyBase: string, baseUrl: string): string {
-  return line.replace(/\bURI="([^"]*)"/g, (_whole, uri: string) => 'URI="' + rewriteUri(uri, proxyBase, baseUrl) + '"');
+  return line.replace(/\b(URI)="([^"]*)"/gi, (_whole, attribute: string, uri: string) => attribute + '="' + rewriteUri(uri, proxyBase, baseUrl) + '"');
 }
 
 export function rewriteHlsPlaylist(playlist: string, proxyBase: string, baseUrl: string): string {
