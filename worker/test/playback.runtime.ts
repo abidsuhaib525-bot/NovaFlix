@@ -124,15 +124,21 @@ describe('Cloudflare workerd playback runtime', () => {
       ...sessionBody,
       url: 'https://media.example.com/dash/master.m3u8?signature=runtime-test',
     });
-    const upstream = vi.fn(async () => new Response(
-      '#EXTM3U\\n#EXTINF:4,\\nsegment.ts\\n',
-      { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
-    ));
+    let requestedUrl = '';
+    const upstream = vi.fn(async (input: RequestInfo | URL) => {
+      requestedUrl = String(input);
+      return new Response(
+        '#EXTM3U\\n#EXTINF:4,\\nsegment.ts\\n',
+        { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
+      );
+    });
     vi.stubGlobal('fetch', upstream);
 
     const manifestUrl = created.body.manifest_url;
     expect(typeof manifestUrl).toBe('string');
+    expect(manifestUrl).toContain('master.m3u8');
     const response = await worker.default.fetch(manifestUrl as string);
+    expect(requestedUrl).toContain('master.m3u8');
     expect(response.status).toBe(200);
     const playlist = await response.text();
     expect(playlist).toContain(`/api/playback/${created.sessionId}/https/media.example.com/dash/segment.ts`);
