@@ -344,6 +344,27 @@ async function readPlaybackSession(stub: DurableObjectStubLike): Promise<Playbac
   return session as unknown as PlaybackSessionRecord;
 }
 
+function playbackCacheStore(stub: DurableObjectStubLike) {
+  return {
+    get: (url: string) => stub.fetch(
+      `https://playback-session.internal/cache?url=${encodeURIComponent(url)}`,
+    ),
+    put: async (url: string, contentType: string, body: Uint8Array) => {
+      const bytes = body.slice();
+      const response = await stub.fetch('https://playback-session.internal/cache', {
+        method: 'POST',
+        headers: {
+          'content-type': contentType,
+          'content-length': String(bytes.byteLength),
+          'x-cache-url': url,
+        },
+        body: bytes.buffer,
+      });
+      if (!response.ok) throw new Error('Playback segment cache write failed');
+    },
+  };
+}
+
 app.use('/api/*', cors({
   // Same-origin requests need no CORS. For split deployments, explicitly set
   // APP_ORIGIN to the one trusted frontend origin instead of allowing every site.
@@ -1097,6 +1118,8 @@ app.on(['GET', 'HEAD'], '/api/playback/:sid/*', async (c) => {
       c.req.header('range'),
       session,
       `${url.origin}${prefix}`,
+      fetch,
+      playbackCacheStore(stub),
     );
   } catch {
     return jsonError(502, 'upstream', 'Playback proxy request could not be completed.');
