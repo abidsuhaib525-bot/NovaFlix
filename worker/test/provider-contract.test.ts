@@ -57,4 +57,35 @@ describe('API wire contract: providers', () => {
       supports_homepage: false,
     }, enabled: false });
   });
+
+  it('returns the complete nullable media-details shape for a movie', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      album: [{ title: 'Example Movie', content: 'movies', year: '2025', storyline: '', director: '', genres: '', thumb: '' }],
+    }), { status: 200 })) as typeof fetch;
+    try {
+      const response = await app.request('/api/details?provider=dramachi&id=movie-42', {}, env(true));
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        id: { provider: 'dramachi', value: 'movie-42' },
+        title: 'Example Movie',
+        media_type: 'movie',
+        year: '2025',
+        description: null,
+        tagline: null,
+        imdb_rating: null,
+        director: null,
+        stars: null,
+        prints: null,
+        audios: null,
+        poster_url: null,
+        duration: null,
+        genres: [],
+        seasons: [],
+        dubs: [],
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
