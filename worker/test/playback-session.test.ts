@@ -238,11 +238,12 @@ describe('playback session Durable Object primitive', () => {
     await fixture.object.fetch(new Request('https://do.internal/session', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sessionBody),
     }));
-    for (const [url, length] of [
+    const invalidEntries: Array<[string, string]> = [
       ['https://evil.example.net/seg.m4s', '4'],
       ['https://media.example.com/movie.mp4', '4'],
       ['https://media.example.com/large.m4s', String(4 * 1024 * 1024 + 1)],
-    ]) {
+    ];
+    for (const [url, length] of invalidEntries) {
       const response = await fixture.object.fetch(new Request('https://do.internal/cache', {
         method: 'POST',
         headers: { 'content-type': 'video/iso.segment', 'content-length': length, 'x-cache-url': url },
