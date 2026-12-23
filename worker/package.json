@@ -7,7 +7,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:runtime": "vitest run --config vitest.runtime.config.ts"
   },
   "dependencies": {
     "hono": "^4.10.7"
@@ -15,6 +16,7 @@
   "devDependencies": {
     "typescript": "^5.7.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.55.1"
+    "wrangler": "^4.55.1",
+    "@cloudflare/vitest-plugin": "^1.9.1"
   }
 }
