@@ -60,6 +60,8 @@ async function readBoundedText(response: Response, limit: number): Promise<strin
 interface PlaybackCacheStore {
   get(url: string): Promise<Response | null>;
   put(url: string, contentType: string, body: Uint8Array): Promise<void>;
+  claim?(url: string, token: string): Promise<boolean>;
+  release?(url: string, token: string): Promise<void>;
 }
 
 function subtitleContentType(url: string): string {
@@ -100,6 +102,7 @@ export async function handlePlaybackProxyRequest(
 
   const targetUrl = new URL(target.url);
   const isDashSegment = target.kind === 'media' && targetUrl.pathname.toLowerCase().endsWith('.m4s');
+  let cacheLockToken: string | null = null;
   if (cache && isDashSegment && method === 'GET' && range === undefined) {
     try {
       const cached = await cache.get(target.url);
@@ -107,9 +110,35 @@ export async function handlePlaybackProxyRequest(
         const cachedHeaders = responseHeaders(cached.headers);
         return new Response(cached.body, { status: 200, headers: cachedHeaders });
       }
-    } catch { /* cache failure must not prevent an otherwise authorized media fetch */ }
+      if (cache.claim && cache.release) {
+        const token = crypto.randomUUID();
+        let claimed = await cache.claim(target.url, token);
+        if (!claimed) {
+          // Another Worker isolate is fetching this exact segment. Poll the
+          // Durable Object cache and retry the claim if the owner releases it.
+          for (let attempt = 0; attempt < 150 && !claimed; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const ready = await cache.get(target.url);
+            if (ready?.ok) {
+              const cachedHeaders = responseHeaders(ready.headers);
+              return new Response(ready.body, { status: 200, headers: cachedHeaders });
+            }
+            claimed = await cache.claim(target.url, token);
+          }
+        }
+        if (claimed) {
+          cacheLockToken = token;
+          const ready = await cache.get(target.url);
+          if (ready?.ok) {
+            const cachedHeaders = responseHeaders(ready.headers);
+            return new Response(ready.body, { status: 200, headers: cachedHeaders });
+          }
+        }
+      }
+    } catch { /* cache coordination failure must not block authorized media fetch */ }
   }
 
+  try {
   const upstream = isDashSegment && method === 'GET' && range === undefined
     ? await fetchPlaybackSegmentChunked(session, target, fetcher)
     : await fetchPlaybackUpstream(session, target, method, range, fetcher);
@@ -184,4 +213,10 @@ export async function handlePlaybackProxyRequest(
     }
   }
   return new Response(upstream.response.body, { status: upstream.response.status, headers });
+  } finally {
+    if (cacheLockToken && cache?.release) {
+      try { await cache.release(target.url, cacheLockToken); }
+      catch { /* expired lock TTL is the fallback if release cannot be persisted */ }
+    }
+  }
 }
