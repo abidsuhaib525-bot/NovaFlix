@@ -968,11 +968,16 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 async function verifyTvSessionToken(token: string, env: Env): Promise<{ source: string; exp: number } | null> {
   if (!token || token.length > 4096) return null;
   const [payloadPart, signaturePart, extra] = token.split('.');
-  if (!payloadPart || !signaturePart || extra !== undefined) return null;
+  if (!payloadPart || !signaturePart || extra !== undefined ||
+      !/^[A-Za-z0-9_-]+$/.test(payloadPart) || !/^[A-Za-z0-9_-]+$/.test(signaturePart)) return null;
   try {
+    const signature = decodeBase64Url(signaturePart);
+    // Reject non-canonical base64url encodings: different final characters can
+    // decode to the same bytes when the unused trailing bits are ignored.
+    if (encodeBase64Url(signature) !== signaturePart) return null;
     const key = await tvSessionKey(env, ['verify']);
     if (!key) return null;
-    const valid = await crypto.subtle.verify('HMAC', key, toArrayBuffer(decodeBase64Url(signaturePart)), new TextEncoder().encode(payloadPart));
+    const valid = await crypto.subtle.verify('HMAC', key, toArrayBuffer(signature), new TextEncoder().encode(payloadPart));
     if (!valid) return null;
     const payload: unknown = JSON.parse(new TextDecoder().decode(decodeBase64Url(payloadPart)));
     if (!isRecord(payload) || typeof payload.source !== 'string' || typeof payload.exp !== 'number') return null;
