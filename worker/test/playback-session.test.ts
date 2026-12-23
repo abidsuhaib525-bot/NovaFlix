@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { PlaybackSessionDurableObject, type PlaybackSessionRecord } from '../src/playback-session';
+
+function makeObject(allowedHosts = 'media.example.com, captions.example.net') {
+  const values = new Map<string, unknown>();
+  let alarmAt: number | Date | undefined;
+  let alarmDeleted = false;
+  const state = {
+    storage: {
+      get: async <T>(key: string) => values.get(key) as T | undefined,
+      put: async <T>(key: string, value: T) => { values.set(key, value); },
+      delete: async (key: string) => values.delete(key),
+      setAlarm: async (value: number | Date) => { alarmAt = value; },
+      deleteAlarm: async () => { alarmDeleted = true; alarmAt = undefined; },
+    },
+  };
+  const object = new PlaybackSessionDurableObject(state, { PLAYBACK_ALLOWED_HOSTS: allowedHosts });
+  return { object, values, get alarmAt() { return alarmAt; }, get alarmDeleted() { return alarmDeleted; } };
+}
+
+const sessionBody = {
+  provider: 'moviebox',
+  url: 'https://media.example.com/dash/master.mpd?sig=abc',
+  headers: [['Referer', 'https://media.example.com/'], ['X-Client-Token', 'secret-value']],
+  subtitle: 'https://captions.example.net/en.vtt',
+  subtitles: [],
+  source_label: 'Direct',
+  max_height: 1080,
+};
+
+describe('playback session Durable Object primitive', () => {
+  it('creates a validated session and schedules idle expiry', async () => {
+    const fixture = makeObject();
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sessionBody),
+    }));
+    expect(response.status).toBe(201);
+    const body = await response.json() as { session: PlaybackSessionRecord };
+    expect(body.session).toMatchObject({
+      provider: 'moviebox',
+      target_host: 'media.example.com',
+      source_url: sessionBody.url,
+      subtitle_urls: [sessionBody.subtitle],
+      max_height: 1080,
+    });
+    expect(fixture.alarmAt).toBeGreaterThan(Date.now());
+  });
+
+  it('rejects unapproved sources and subtitle hosts', async () => {
+    const fixture = makeObject();
+    for (const body of [
+      { ...sessionBody, url: 'https://evil.example.org/master.mpd' },
+      { ...sessionBody, subtitle: 'https://evil.example.org/en.vtt' },
+    ]) {
+      const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }));
+      expect(response.status).toBe(400);
+    }
+  });
+
+  it('rejects unsafe or malformed forwarded headers', async () => {
+    const fixture = makeObject();
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...sessionBody, headers: [['Cookie', 'session=secret']] }),
+    }));
+    expect(response.status).toBe(400);
+  });
+
+  it('fails closed when the owner allowlist is missing', async () => {
+    const fixture = makeObject('');
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sessionBody),
+    }));
+    expect(response.status).toBe(503);
+  });
+
+  it('returns 404 for missing sessions and deletes expired sessions on alarm', async () => {
+    const fixture = makeObject();
+    const missing = await fixture.object.fetch(new Request('https://do.internal/session'));
+    expect(missing.status).toBe(404);
+    const expired: PlaybackSessionRecord = {
+      provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
+      headers: [], subtitle_urls: [], source_label: 'Direct', max_height: null,
+      created_at: 1, last_activity_at: 1,
+    };
+    fixture.values.set('session:v1', expired);
+    await fixture.object.alarm();
+    expect(fixture.values.has('session:v1')).toBe(false);
+    expect(fixture.alarmDeleted).toBe(true);
+  });
+
+  it('deletes a session and its alarm explicitly', async () => {
+    const fixture = makeObject();
+    fixture.values.set('session:v1', {
+      provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
+      headers: [], subtitle_urls: [], source_label: 'Direct', max_height: null,
+      created_at: Date.now(), last_activity_at: Date.now(),
+    } satisfies PlaybackSessionRecord);
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', { method: 'DELETE' }));
+    expect(response.status).toBe(200);
+    expect(fixture.values.has('session:v1')).toBe(false);
+    expect(fixture.alarmDeleted).toBe(true);
+  });
+});
