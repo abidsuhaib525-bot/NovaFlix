@@ -97,3 +97,34 @@ export function rewriteDashManifest(manifest: string, proxyBase: string, targetH
 export function isRewrittenPlaybackUrlAllowed(pathAndQuery: string, session: Parameters<typeof resolvePlaybackTarget>[1]): boolean {
   return resolvePlaybackTarget(pathAndQuery, session) !== null;
 }
+
+export interface RewrittenPlaybackManifest {
+  contentType: 'application/dash+xml' | 'application/vnd.apple.mpegurl';
+  body: string;
+}
+
+/** Apply the format-specific rewrite used by the proxy response path. */
+export function rewritePlaybackManifest(
+  body: string,
+  targetUrl: string,
+  proxyBase: string,
+  session: Pick<import('./playback-session').PlaybackSessionRecord, 'target_host' | 'subtitle_urls' | 'max_height'>,
+): RewrittenPlaybackManifest | null {
+  const target = parseHttpUrl(targetUrl);
+  if (!target) return null;
+  const path = target.pathname.toLowerCase();
+  if (path.endsWith('.m3u8')) {
+    return {
+      contentType: 'application/vnd.apple.mpegurl',
+      body: rewriteHlsPlaylist(body, proxyBase, target.toString()),
+    };
+  }
+  if (path.endsWith('.mpd')) {
+    return {
+      contentType: 'application/dash+xml',
+      body: rewriteDashManifest(body, proxyBase, session.target_host, session.subtitle_urls, session.max_height),
+    };
+  }
+  return null;
+}
+
