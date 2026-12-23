@@ -61,10 +61,23 @@ async function listD1<T>(db: D1DatabaseLike, collection: string): Promise<T[]> {
   return result.results.map((row) => JSON.parse(row.payload_json) as T);
 }
 
+function canonicalHistoryProvider(value: unknown): string {
+  const provider = String(value ?? '').trim().toLowerCase();
+  switch (provider) {
+    case 'moviebox': case 'movie_box': return 'moviebox';
+    case '4khdhub': case 'fourkhdhub': case 'four_k_hd_hub': return 'fourkhdhub';
+    case 'bdix_circleftp': case 'bdix_circle_ftp': case 'circleftp (bdix)': return 'bdix_circleftp';
+    case 'bdix_dhakaflix': case 'bdix_dhaka_flix': case 'dhakaflix (bdix)': return 'bdix_dhakaflix';
+    case 'addons': case 'addon': return 'addons';
+    case 'dramachi': return 'dramachi';
+    default: return provider;
+  }
+}
+
 function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string, unknown>): Record<string, unknown>[] {
-  const provider = String(input.provider ?? '');
+  const provider = canonicalHistoryProvider(input.provider);
   const subjectId = String(input.subject_id ?? '');
-  const existing = rows.find((item) => item.provider === provider && item.subject_id === subjectId);
+  const existing = rows.find((item) => canonicalHistoryProvider(item.provider) === provider && item.subject_id === subjectId);
   const row = { ...input };
   if (existing) {
     if (row.cover_url == null && existing.cover_url != null) row.cover_url = existing.cover_url;
@@ -75,7 +88,7 @@ function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string,
     if (sameEpisode && Number(existing.progress_seconds ?? 0) >= Number(row.progress_seconds ?? 0) &&
         (oldTimestamp >= newTimestamp || newTimestamp - oldTimestamp < 60)) return rows;
   }
-  const next = [row, ...rows.filter((item) => !(item.provider === provider && item.subject_id === subjectId))];
+  const next = [row, ...rows.filter((item) => !(canonicalHistoryProvider(item.provider) === provider && item.subject_id === subjectId))];
   return next.sort((a, b) => Number(b.timestamp ?? 0) - Number(a.timestamp ?? 0)).slice(0, 100);
 }
 
@@ -87,7 +100,7 @@ async function upsertD1History(db: D1DatabaseLike, input: Record<string, unknown
   const existing = await db.prepare(
     "SELECT payload_json FROM library_items WHERE collection = 'history' AND item_key = ?"
   ).bind(key).first<{ payload_json: string }>();
-  let row = { ...input };
+  let row = { ...input, provider };
   if (existing?.payload_json) {
     let previous: Record<string, unknown> | null = null;
     try {
