@@ -616,9 +616,9 @@ app.get('/api/search', async (c) => {
 // Match the Rust API's empty type-ahead response. Provider-backed suggestions remain
 // intentionally unavailable until an authorized suggestion adapter is ported.
 app.get('/api/search/suggest', (c) => {
-  const query = (c.req.query('q') ?? '').trim();
+  const query = (new URL(c.req.url).searchParams.get('q') || '').trim();
   if (!query) return c.json([]);
-  return c.json([]);
+  return notImplemented('Search suggestions');
 });
 
 interface DramachiVersion { version_name?: string; rip?: string; }
@@ -803,15 +803,7 @@ app.get('/api/poster', async (c) => {
   }
 });
 
-app.get('/api/search/suggest', (c) => {
-  // Parse the request URL directly so query handling stays identical across
-  // Hono's in-process tests and the Workers fetch runtime.
-  const query = (new URL(c.req.url).searchParams.get('q') || '').trim();
-  // Match the Rust API's harmless empty-query behavior without pretending that
-  // a provider-backed suggestion adapter has been migrated.
-  if (!query) return c.json([]);
-  return notImplemented('Search suggestions');
-});
+
 app.get('/api/homepage', () => notImplemented('Homepage catalog'));
 
 // These are static API contracts from the Rust backend. The adult-only tab is
