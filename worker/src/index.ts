@@ -74,6 +74,19 @@ function canonicalHistoryProvider(value: unknown): string {
   }
 }
 
+function historyProviderAliases(value: unknown): string[] {
+  const provider = canonicalHistoryProvider(value);
+  switch (provider) {
+    case 'moviebox': return ['moviebox'];
+    case 'fourkhdhub': return ['fourkhdhub', '4khdhub'];
+    case 'bdix_circleftp': return ['bdix_circleftp', 'circleftp (bdix)'];
+    case 'bdix_dhakaflix': return ['bdix_dhakaflix', 'dhakaflix (bdix)'];
+    case 'addons': return ['addons', 'addon'];
+    case 'dramachi': return ['dramachi'];
+    default: return [provider];
+  }
+}
+
 function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string, unknown>): Record<string, unknown>[] {
   const provider = canonicalHistoryProvider(input.provider);
   const subjectId = String(input.subject_id ?? '');
@@ -774,7 +787,11 @@ app.delete('/api/history/:provider/:subjectId', async (c) => {
     const provider = canonicalHistoryProvider(c.req.param('provider'));
     const subjectId = c.req.param('subjectId');
     if (c.env.NOVAFLIX_DB) {
-      await c.env.NOVAFLIX_DB.prepare("DELETE FROM library_items WHERE collection = 'history' AND provider = ? AND subject_id = ?").bind(provider, subjectId).run();
+      const aliases = historyProviderAliases(provider);
+      const placeholders = aliases.map(() => '?').join(', ');
+      await c.env.NOVAFLIX_DB.prepare(
+        `DELETE FROM library_items WHERE collection = 'history' AND LOWER(TRIM(provider)) IN (${placeholders}) AND subject_id = ?`
+      ).bind(...aliases, subjectId).run();
     } else {
       const kv = requireStore(c.env);
       const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
