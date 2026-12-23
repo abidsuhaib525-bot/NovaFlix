@@ -460,7 +460,7 @@ describe('NovaFlix Worker API', () => {
     }, { NOVAFLIX_DB: db });
     expect(favorite.status).toBe(200);
     await expect(favorite.json()).resolves.toEqual({ favorite: true });
-    expect(statements).toHaveLength(1);
+    expect(statements).toHaveLength(2);
   });
 
   it('rejects invalid history and favourite identities before persistence', async () => {
