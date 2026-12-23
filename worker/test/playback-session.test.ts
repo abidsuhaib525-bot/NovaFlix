@@ -82,7 +82,7 @@ describe('playback session Durable Object primitive', () => {
     const missing = await fixture.object.fetch(new Request('https://do.internal/session'));
     expect(missing.status).toBe(404);
     const expired: PlaybackSessionRecord = {
-      provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
+      provider: 'moviebox', source_url: sessionBody.url, subtitle: null, target_host: 'media.example.com',
       headers: [], subtitle_urls: [], subtitles: [], source_label: 'Direct', max_height: null,
       created_at: 1, last_activity_at: 1,
     };
@@ -95,7 +95,7 @@ describe('playback session Durable Object primitive', () => {
   it('deletes a session and its alarm explicitly', async () => {
     const fixture = makeObject();
     fixture.values.set('session:v1', {
-      provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
+      provider: 'moviebox', source_url: sessionBody.url, subtitle: null, target_host: 'media.example.com',
       headers: [], subtitle_urls: [], subtitles: [], source_label: 'Direct', max_height: null,
       created_at: Date.now(), last_activity_at: Date.now(),
     } satisfies PlaybackSessionRecord);
@@ -109,7 +109,7 @@ describe('playback session Durable Object primitive', () => {
     const fixture = makeObject();
     const now = Date.now();
     const active: PlaybackSessionRecord = {
-      provider: 'moviebox', source_url: sessionBody.url, target_host: 'media.example.com',
+      provider: 'moviebox', source_url: sessionBody.url, subtitle: null, target_host: 'media.example.com',
       headers: [], subtitle_urls: [], subtitles: [], source_label: 'Direct', max_height: null,
       created_at: now - 9 * 60 * 1000, last_activity_at: now - 9 * 60 * 1000,
     };
