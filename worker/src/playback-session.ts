@@ -308,13 +308,23 @@ const MAX_ACTIVE_SESSIONS = 8;
 interface RegistryEntry { session_id: string; last_activity_at: number; }
 interface RegistryEnv { PLAYBACK_SESSIONS?: { idFromName(name: string): unknown; get(id: unknown): { fetch(input: Request | string, init?: RequestInit): Promise<Response> } }; }
 
+interface RegistryTransaction {
+  get<T>(key: string): Promise<T | undefined>;
+  put<T>(key: string, value: T): Promise<void>;
+  delete(key: string): Promise<boolean>;
+}
+interface RegistryStorage extends PlaybackStorage {
+  transaction<T>(closure: (transaction: RegistryTransaction) => Promise<T>): Promise<T>;
+}
+interface RegistryObjectState { storage: RegistryStorage; }
+
 /**
  * Single-object coordinator for the Rust registry's eight-session soft cap.
  * All registrations and touches serialize through one Durable Object, so
  * concurrent session creation cannot independently exceed the limit.
  */
 export class PlaybackSessionRegistryDurableObject {
-  constructor(private readonly state: PlaybackObjectState, private readonly env: RegistryEnv) {}
+  constructor(private readonly state: RegistryObjectState, private readonly env: RegistryEnv) {}
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -327,16 +337,19 @@ export class PlaybackSessionRegistryDurableObject {
         return json(400, { error: 'A valid session_id is required.', kind: 'bad_request' });
       }
       const now = Date.now();
-      const entries = await this.readEntries();
-      const expired = entries.filter((entry) => now - entry.last_activity_at >= IDLE_TTL_MS);
-      const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS && entry.session_id !== body.session_id);
-      active.push({ session_id: body.session_id, last_activity_at: now });
-      active.sort((a, b) => a.last_activity_at - b.last_activity_at);
-      const evicted = active.splice(0, Math.max(0, active.length - MAX_ACTIVE_SESSIONS));
-      await this.state.storage.put(REGISTRY_KEY, active);
-      await this.state.storage.setAlarm(Math.min(...active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
-      await this.deleteSessions([...expired, ...evicted].map((entry) => entry.session_id));
-      return json(200, { ok: true, active_sessions: active.length, evicted: evicted.length });
+      const result = await this.state.storage.transaction(async (transaction) => {
+        const entries = await this.readEntries(transaction);
+        const expired = entries.filter((entry) => now - entry.last_activity_at >= IDLE_TTL_MS);
+        const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS && entry.session_id !== body.session_id);
+        active.push({ session_id: body.session_id as string, last_activity_at: now });
+        active.sort((a, b) => a.last_activity_at - b.last_activity_at);
+        const evicted = active.splice(0, Math.max(0, active.length - MAX_ACTIVE_SESSIONS));
+        await transaction.put(REGISTRY_KEY, active);
+        return { active, expired, evicted };
+      });
+      await this.state.storage.setAlarm(Math.min(...result.active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
+      await this.deleteSessions([...result.expired, ...result.evicted].map((entry) => entry.session_id));
+      return json(200, { ok: true, active_sessions: result.active.length, evicted: result.evicted.length });
     }
     if (url.pathname === '/touch' && request.method === 'POST') {
       let body: unknown;
@@ -347,16 +360,20 @@ export class PlaybackSessionRegistryDurableObject {
         return json(400, { error: 'A valid session_id is required.', kind: 'bad_request' });
       }
       const now = Date.now();
-      const entries = await this.readEntries();
-      const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS);
-      const found = active.find((entry) => entry.session_id === body.session_id);
-      if (!found) {
-        await this.state.storage.put(REGISTRY_KEY, active);
-        return json(404, { error: 'Playback session not found or expired.', kind: 'not_found' });
-      }
-      found.last_activity_at = now;
-      await this.state.storage.put(REGISTRY_KEY, active);
-      await this.state.storage.setAlarm(Math.min(...active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
+      const result = await this.state.storage.transaction(async (transaction) => {
+        const entries = await this.readEntries(transaction);
+        const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS);
+        const found = active.find((entry) => entry.session_id === body.session_id);
+        if (!found) {
+          await transaction.put(REGISTRY_KEY, active);
+          return { found: false, active };
+        }
+        found.last_activity_at = now;
+        await transaction.put(REGISTRY_KEY, active);
+        return { found: true, active };
+      });
+      if (!result.found) return json(404, { error: 'Playback session not found or expired.', kind: 'not_found' });
+      await this.state.storage.setAlarm(Math.min(...result.active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
       return json(200, { ok: true });
     }
     if (url.pathname === '/remove' && request.method === 'POST') {
@@ -367,8 +384,10 @@ export class PlaybackSessionRegistryDurableObject {
       if (!isRecord(body) || typeof body.session_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.session_id)) {
         return json(400, { error: 'A valid session_id is required.', kind: 'bad_request' });
       }
-      const entries = (await this.readEntries()).filter((entry) => entry.session_id !== body.session_id);
-      await this.state.storage.put(REGISTRY_KEY, entries);
+      await this.state.storage.transaction(async (transaction) => {
+        const entries = (await this.readEntries(transaction)).filter((entry) => entry.session_id !== body.session_id);
+        await transaction.put(REGISTRY_KEY, entries);
+      });
       return json(200, { ok: true });
     }
     return json(404, { error: 'No such registry operation.', kind: 'not_found' });
@@ -376,20 +395,23 @@ export class PlaybackSessionRegistryDurableObject {
 
   async alarm(): Promise<void> {
     const now = Date.now();
-    const entries = await this.readEntries();
-    const expired = entries.filter((entry) => now - entry.last_activity_at >= IDLE_TTL_MS);
-    const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS);
-    await this.state.storage.put(REGISTRY_KEY, active);
-    await this.deleteSessions(expired.map((entry) => entry.session_id));
-    if (active.length > 0) {
-      await this.state.storage.setAlarm(Math.min(...active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
+    const result = await this.state.storage.transaction(async (transaction) => {
+      const entries = await this.readEntries(transaction);
+      const expired = entries.filter((entry) => now - entry.last_activity_at >= IDLE_TTL_MS);
+      const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS);
+      await transaction.put(REGISTRY_KEY, active);
+      return { expired, active };
+    });
+    await this.deleteSessions(result.expired.map((entry) => entry.session_id));
+    if (result.active.length > 0) {
+      await this.state.storage.setAlarm(Math.min(...result.active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
     } else {
       await this.state.storage.deleteAlarm();
     }
   }
 
-  private async readEntries(): Promise<RegistryEntry[]> {
-    const stored = await this.state.storage.get<unknown>(REGISTRY_KEY);
+  private async readEntries(storage: Pick<RegistryTransaction, 'get'> = this.state.storage): Promise<RegistryEntry[]> {
+    const stored = await storage.get<unknown>(REGISTRY_KEY);
     if (!Array.isArray(stored)) return [];
     return stored.filter((entry): entry is RegistryEntry => isRecord(entry) &&
       typeof entry.session_id === 'string' && /^[a-f0-9]{32}$/.test(entry.session_id) &&
