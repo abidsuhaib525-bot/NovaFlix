@@ -334,7 +334,7 @@ export class PlaybackSessionRegistryDurableObject {
       active.sort((a, b) => a.last_activity_at - b.last_activity_at);
       const evicted = active.splice(0, Math.max(0, active.length - MAX_ACTIVE_SESSIONS));
       await this.state.storage.put(REGISTRY_KEY, active);
-      await this.state.storage.setAlarm(now + IDLE_TTL_MS);
+      await this.state.storage.setAlarm(Math.min(...active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
       await this.deleteSessions([...expired, ...evicted].map((entry) => entry.session_id));
       return json(200, { ok: true, active_sessions: active.length, evicted: evicted.length });
     }
@@ -356,7 +356,7 @@ export class PlaybackSessionRegistryDurableObject {
       }
       found.last_activity_at = now;
       await this.state.storage.put(REGISTRY_KEY, active);
-      await this.state.storage.setAlarm(now + IDLE_TTL_MS);
+      await this.state.storage.setAlarm(Math.min(...active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
       return json(200, { ok: true });
     }
     if (url.pathname === '/remove' && request.method === 'POST') {
