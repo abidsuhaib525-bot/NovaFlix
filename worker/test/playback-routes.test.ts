@@ -89,6 +89,16 @@ describe('generic playback routes', () => {
     expect(noBinding.status).toBe(503);
   });
 
+  it('rejects oversized session bodies before parsing or creating a Durable Object record', async () => {
+    const response = await app.request('/api/playback/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'x'.repeat(256 * 1024 + 1),
+    }, env());
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'bad_request' });
+  });
+
   it('rejects a source outside the owner allowlist', async () => {
     const response = await app.request('/api/playback/session', {
       method: 'POST', headers: { 'content-type': 'application/json' },
