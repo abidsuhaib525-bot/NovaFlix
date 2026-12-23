@@ -331,6 +331,7 @@ export class PlaybackSessionRegistryDurableObject {
       const expired = entries.filter((entry) => now - entry.last_activity_at >= IDLE_TTL_MS);
       const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS && entry.session_id !== body.session_id);
       active.push({ session_id: body.session_id, last_activity_at: now });
+      active.sort((a, b) => a.last_activity_at - b.last_activity_at);
       const evicted = active.splice(0, Math.max(0, active.length - MAX_ACTIVE_SESSIONS));
       await this.state.storage.put(REGISTRY_KEY, active);
       await this.state.storage.setAlarm(now + IDLE_TTL_MS);
