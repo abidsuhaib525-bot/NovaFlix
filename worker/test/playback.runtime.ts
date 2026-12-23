@@ -1,0 +1,119 @@
+import { env as workerEnv, exports } from 'cloudflare:workers';
+import { runDurableObjectAlarm } from 'cloudflare:test';
+import { afterEach, describe, expect, it } from 'vitest';
+
+interface RuntimeEnv {
+  PLAYBACK_SESSIONS: DurableObjectNamespace;
+  PLAYBACK_SESSION_REGISTRY: DurableObjectNamespace;
+}
+
+const env = workerEnv as unknown as RuntimeEnv;
+const sessionBody = {
+  provider: 'moviebox',
+  url: 'https://media.example.com/dash/master.mpd?signature=runtime-test',
+  headers: [['Referer', 'https://media.example.com/']],
+  subtitle: null,
+  subtitles: [],
+  source_label: 'Runtime test',
+  max_height: 1080,
+};
+
+async function createSession(): Promise<{ sessionId: string; stub: DurableObjectStub; body: Record<string, unknown> }> {
+  const response = await exports.default.fetch('https://novaflix.test/api/playback/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(sessionBody),
+  });
+  expect(response.status).toBe(201);
+  const body = await response.json() as Record<string, unknown>;
+  const sessionId = body.session_id;
+  expect(typeof sessionId).toBe('string');
+  const id = env.PLAYBACK_SESSIONS.idFromName(sessionId as string);
+  return { sessionId: sessionId as string, stub: env.PLAYBACK_SESSIONS.get(id), body };
+}
+
+describe('Cloudflare workerd playback runtime', () => {
+  afterEach(async () => {
+    const registry = env.PLAYBACK_SESSION_REGISTRY.get(
+      env.PLAYBACK_SESSION_REGISTRY.idFromName('global'),
+    );
+    await registry.fetch('https://registry.internal/remove-all', { method: 'POST' });
+  });
+
+  it('creates a session through Hono and persists it in a real SQLite-backed Durable Object', async () => {
+    const created = await createSession();
+    expect(created.body).toMatchObject({
+      session_id: created.sessionId,
+      source: { provider: 'moviebox', headers: [] },
+    });
+
+    const firstRead = await created.stub.fetch('https://session.internal/session');
+    expect(firstRead.status).toBe(200);
+    const session = await firstRead.json() as { session: { target_host: string; max_height: number } };
+    expect(session.session).toMatchObject({
+      target_host: 'media.example.com',
+      max_height: 1080,
+    });
+
+    // A second stub lookup must observe the same durable record.
+    const secondStub = env.PLAYBACK_SESSIONS.get(
+      env.PLAYBACK_SESSIONS.idFromName(created.sessionId),
+    );
+    const secondRead = await secondStub.fetch('https://session.internal/session');
+    expect(secondRead.status).toBe(200);
+    expect(await secondRead.json()).toMatchObject({
+      session: { source_url: sessionBody.url, provider: 'moviebox' },
+    });
+  });
+
+  it('stores and retrieves a maximum-sized segment without exceeding SQLite DO value limits', async () => {
+    const created = await createSession();
+    const bytes = new Uint8Array(4 * 1024 * 1024);
+    bytes.fill(0x5a);
+    const put = await created.stub.fetch('https://session.internal/cache', {
+      method: 'POST',
+      headers: {
+        'content-type': 'video/iso.segment',
+        'content-length': String(bytes.byteLength),
+        'x-cache-url': 'https://media.example.com/dash/runtime-segment.m4s',
+      },
+      body: bytes.buffer,
+    });
+    expect(put.status).toBe(200);
+    await expect(put.json()).resolves.toMatchObject({ ok: true, cached: true });
+
+    const get = await created.stub.fetch(
+      'https://session.internal/cache?url=' +
+        encodeURIComponent('https://media.example.com/dash/runtime-segment.m4s'),
+    );
+    expect(get.status).toBe(200);
+    const restored = new Uint8Array(await get.arrayBuffer());
+    expect(restored.byteLength).toBe(bytes.byteLength);
+    expect(restored[0]).toBe(0x5a);
+    expect(restored[restored.length - 1]).toBe(0x5a);
+  });
+
+  it('enforces the eight-session cap across real Durable Object instances', async () => {
+    const created: Array<{ sessionId: string; stub: DurableObjectStub }> = [];
+    for (let index = 0; index < 9; index++) {
+      const session = await createSession();
+      created.push(session);
+      await new Promise((resolve) => setTimeout(resolve, 3));
+    }
+
+    const oldest = await created[0]!.stub.fetch('https://session.internal/session');
+    expect(oldest.status).toBe(404);
+
+    const newest = await created[8]!.stub.fetch('https://session.internal/session');
+    expect(newest.status).toBe(200);
+  });
+
+  it('runs the Durable Object idle alarm in workerd and keeps an active session', async () => {
+    const created = await createSession();
+    const ran = await runDurableObjectAlarm(created.stub);
+    expect(ran).toBe(true);
+
+    const response = await created.stub.fetch('https://session.internal/session');
+    expect(response.status).toBe(200);
+  });
+});
