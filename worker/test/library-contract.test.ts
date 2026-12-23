@@ -335,7 +335,7 @@ describe('NovaFlix Worker API', () => {
       'history:v1',
       JSON.stringify([{
         provider: 'fourkhdhub', subject_id: 'series-1', title: 'Example Series',
-        season: 1, episode: 1, timestamp: 100, progress_seconds: 30,
+        stype: 2, season: 1, episode: 1, timestamp: 100, progress_seconds: 30,
       }]),
     ]]);
     const env = {
@@ -349,7 +349,7 @@ describe('NovaFlix Worker API', () => {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         provider: ' 4KHDHub ', subject_id: 'series-1', title: 'Example Series',
-        season: 1, episode: 2, timestamp: 200, progress_seconds: 90,
+        stype: 2, season: 1, episode: 2, timestamp: 200, progress_seconds: 90,
       }),
     }, env);
     expect(saved.status).toBe(200);
@@ -360,6 +360,30 @@ describe('NovaFlix Worker API', () => {
     const deleted = await request('/api/history/4khdhub/series-1', { method: 'DELETE' }, env);
     expect(deleted.status).toBe(200);
     expect(JSON.parse(values.get('history:v1') ?? '[]')).toEqual([]);
+  });
+
+  it('keeps movie and series history separate when their subject IDs match', async () => {
+    const values = new Map<string, string>();
+    const env = {
+      NOVAFLIX_KV: {
+        get: async (key: string) => values.get(key) ?? null,
+        put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+        delete: async (key: string) => { values.delete(key); },
+      },
+    };
+    for (const item of [
+      { provider: 'dramachi', subject_id: 'shared-id', title: 'Same title', stype: 1, season: 0, episode: 0 },
+      { provider: 'dramachi', subject_id: 'shared-id', title: 'Same title', stype: 2, season: 1, episode: 1 },
+    ]) {
+      const response = await request('/api/history', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(item),
+      }, env);
+      expect(response.status).toBe(200);
+    }
+    const rows = JSON.parse(values.get('history:v1') ?? '[]') as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.stype).sort()).toEqual([1, 2]);
   });
 
   it('returns 400 for malformed progress JSON instead of a storage error', async () => {
@@ -484,7 +508,7 @@ describe('NovaFlix Worker API', () => {
     }, { NOVAFLIX_DB: db });
     expect(history.status).toBe(200);
     expect(statements[0]?.sql).toContain('ON CONFLICT(collection, item_key) DO UPDATE');
-    expect(statements[0]?.values[0]).toBe(JSON.stringify(['fourkhdhub', 'title-1']));
+    expect(statements[0]?.values[0]).toBe(JSON.stringify(['fourkhdhub', 'title-1', 2]));
 
     const favorite = await request('/api/favorites', {
       method: 'POST', headers: { 'content-type': 'application/json' },
