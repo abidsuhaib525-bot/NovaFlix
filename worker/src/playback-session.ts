@@ -1,7 +1,8 @@
 import { validatePlaybackSource } from './playback-security';
 
 const SESSION_KEY = 'session:v1';
-const SEGMENT_CACHE_KEY = 'segments:v1';
+const SEGMENT_CACHE_KEY = 'segments:index:v1';
+const SEGMENT_CACHE_ENTRY_PREFIX = 'segment:v1:';
 const SEGMENT_LOCKS_KEY = 'segment-locks:v1';
 const SEGMENT_LOCK_TTL_MS = 25_000;
 const MAX_CACHED_SEGMENTS = 10;
@@ -55,8 +56,12 @@ interface PlaybackSessionEnv { PLAYBACK_ALLOWED_HOSTS?: string; }
 interface CachedPlaybackSegment {
   url: string;
   content_type: string;
-  body: ArrayBuffer;
+  size: number;
   accessed_at: number;
+}
+
+function segmentCacheEntryKey(url: string): string {
+  return SEGMENT_CACHE_ENTRY_PREFIX + url;
 }
 
 function json(status: number, body: Record<string, unknown>): Response {
@@ -212,16 +217,25 @@ export class PlaybackSessionDurableObject {
       if (!target || !this.isCacheableSegment(target, session)) {
         return json(400, { error: 'Only pinned-host DASH media segments can be cached.', kind: 'bad_request' });
       }
-      const entries = await this.readSegmentCache();
-      const entry = entries.find((item) => item.url === target);
+      const entry = (await this.readSegmentCache()).find((item) => item.url === target);
       if (!entry) return json(404, { error: 'Segment cache miss.', kind: 'not_found' });
+      const body = await this.state.storage.get<ArrayBuffer>(segmentCacheEntryKey(target));
+      if (!(body instanceof ArrayBuffer) || body.byteLength !== entry.size) {
+        await this.state.storage.transaction(async (transaction) => {
+          const entries = (await this.readSegmentCache(transaction)).filter((item) => item.url !== target);
+          await transaction.put(SEGMENT_CACHE_KEY, entries);
+          await transaction.delete(segmentCacheEntryKey(target));
+        });
+        return json(404, { error: 'Segment cache entry is incomplete.', kind: 'not_found' });
+      }
       entry.accessed_at = Date.now();
-      await this.state.storage.put(SEGMENT_CACHE_KEY, entries);
-      return new Response(entry.body.slice(0), {
+      await this.state.storage.put(SEGMENT_CACHE_KEY, await this.readSegmentCache().then((entries) =>
+        entries.map((item) => item.url === target ? entry : item)));
+      return new Response(body.slice(0), {
         status: 200,
         headers: {
           'content-type': entry.content_type,
-          'content-length': String(entry.body.byteLength),
+          'content-length': String(body.byteLength),
           'cache-control': 'private, max-age=30',
           'x-content-type-options': 'nosniff',
         },
@@ -298,23 +312,30 @@ export class PlaybackSessionDurableObject {
       if (body.byteLength !== declared || body.byteLength > MAX_CACHED_SEGMENT_BYTES) {
         return json(413, { error: 'Segment exceeds the cache entry size limit.', kind: 'bad_request' });
       }
-      let entries = (await this.readSegmentCache()).filter((item) => item.url !== target);
       const record: CachedPlaybackSegment = {
         url: target,
         content_type: contentType.slice(0, 160),
-        body,
+        size: body.byteLength,
         accessed_at: Date.now(),
       };
-      entries.push(record);
-      let total = entries.reduce((sum, item) => sum + item.body.byteLength, 0);
-      entries.sort((a, b) => a.accessed_at - b.accessed_at);
-      while (entries.length > MAX_CACHED_SEGMENTS || total > MAX_SESSION_CACHE_BYTES) {
-        const removed = entries.shift();
-        if (!removed) break;
-        total -= removed.body.byteLength;
-      }
-      await this.state.storage.put(SEGMENT_CACHE_KEY, entries);
-      return json(200, { ok: true, cached: entries.some((item) => item.url === target) });
+      const cached = await this.state.storage.transaction(async (transaction) => {
+        let entries = (await this.readSegmentCache(transaction)).filter((item) => item.url !== target);
+        entries.push(record);
+        let total = entries.reduce((sum, item) => sum + item.size, 0);
+        entries.sort((a, b) => a.accessed_at - b.accessed_at);
+        while (entries.length > MAX_CACHED_SEGMENTS || total > MAX_SESSION_CACHE_BYTES) {
+          const removed = entries.shift();
+          if (!removed) break;
+          total -= removed.size;
+          await transaction.delete(segmentCacheEntryKey(removed.url));
+        }
+        if (entries.some((item) => item.url === target)) {
+          await transaction.put(segmentCacheEntryKey(target), body);
+        }
+        await transaction.put(SEGMENT_CACHE_KEY, entries);
+        return entries.some((item) => item.url === target);
+      });
+      return json(200, { ok: true, cached });
     }
     return json(404, { error: 'No such session operation.', kind: 'not_found' });
   }
@@ -347,17 +368,24 @@ export class PlaybackSessionDurableObject {
     } catch { return false; }
   }
 
-  private async readSegmentCache(): Promise<CachedPlaybackSegment[]> {
-    const stored = await this.state.storage.get<unknown>(SEGMENT_CACHE_KEY);
+  private async readSegmentCache(
+    storage: Pick<PlaybackStorageTransaction, 'get'> = this.state.storage,
+  ): Promise<CachedPlaybackSegment[]> {
+    const stored = await storage.get<unknown>(SEGMENT_CACHE_KEY);
     if (!Array.isArray(stored)) return [];
     return stored.filter((item): item is CachedPlaybackSegment =>
       isRecord(item) && typeof item.url === 'string' && typeof item.content_type === 'string' &&
-      item.body instanceof ArrayBuffer && typeof item.accessed_at === 'number');
+      typeof item.size === 'number' && Number.isSafeInteger(item.size) && item.size > 0 &&
+      typeof item.accessed_at === 'number');
   }
 
   private async expire(): Promise<void> {
-    await this.state.storage.delete(SESSION_KEY);
-    await this.state.storage.delete(SEGMENT_CACHE_KEY);
+    const entries = await this.readSegmentCache();
+    await this.state.storage.transaction(async (transaction) => {
+      await transaction.delete(SESSION_KEY);
+      await transaction.delete(SEGMENT_CACHE_KEY);
+      for (const entry of entries) await transaction.delete(segmentCacheEntryKey(entry.url));
+    });
     await this.state.storage.deleteAlarm();
   }
 }
