@@ -208,3 +208,107 @@ export class PlaybackSessionDurableObject {
     await this.state.storage.deleteAlarm();
   }
 }
+
+
+const REGISTRY_KEY = 'sessions:v1';
+const MAX_ACTIVE_SESSIONS = 8;
+
+interface RegistryEntry { session_id: string; last_activity_at: number; }
+interface RegistryEnv { PLAYBACK_SESSIONS?: { idFromName(name: string): unknown; get(id: unknown): { fetch(input: Request | string, init?: RequestInit): Promise<Response> } }; }
+
+/**
+ * Single-object coordinator for the Rust registry's eight-session soft cap.
+ * All registrations and touches serialize through one Durable Object, so
+ * concurrent session creation cannot independently exceed the limit.
+ */
+export class PlaybackSessionRegistryDurableObject {
+  constructor(private readonly state: PlaybackObjectState, private readonly env: RegistryEnv) {}
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === '/register' && request.method === 'POST') {
+      let body: unknown;
+      try { body = await request.json(); } catch {
+        return json(400, { error: 'Registry request must be valid JSON.', kind: 'bad_request' });
+      }
+      if (!isRecord(body) || typeof body.session_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.session_id)) {
+        return json(400, { error: 'A valid session_id is required.', kind: 'bad_request' });
+      }
+      const now = Date.now();
+      const entries = await this.readEntries();
+      const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS && entry.session_id !== body.session_id);
+      active.push({ session_id: body.session_id, last_activity_at: now });
+      const evicted = active.splice(0, Math.max(0, active.length - MAX_ACTIVE_SESSIONS));
+      await this.state.storage.put(REGISTRY_KEY, active);
+      await this.state.storage.setAlarm(now + IDLE_TTL_MS);
+      await this.deleteSessions(evicted.map((entry) => entry.session_id));
+      return json(200, { ok: true, active_sessions: active.length, evicted: evicted.length });
+    }
+    if (url.pathname === '/touch' && request.method === 'POST') {
+      let body: unknown;
+      try { body = await request.json(); } catch {
+        return json(400, { error: 'Registry request must be valid JSON.', kind: 'bad_request' });
+      }
+      if (!isRecord(body) || typeof body.session_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.session_id)) {
+        return json(400, { error: 'A valid session_id is required.', kind: 'bad_request' });
+      }
+      const now = Date.now();
+      const entries = await this.readEntries();
+      const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS);
+      const found = active.find((entry) => entry.session_id === body.session_id);
+      if (!found) {
+        await this.state.storage.put(REGISTRY_KEY, active);
+        return json(404, { error: 'Playback session not found or expired.', kind: 'not_found' });
+      }
+      found.last_activity_at = now;
+      await this.state.storage.put(REGISTRY_KEY, active);
+      await this.state.storage.setAlarm(now + IDLE_TTL_MS);
+      return json(200, { ok: true });
+    }
+    if (url.pathname === '/remove' && request.method === 'POST') {
+      let body: unknown;
+      try { body = await request.json(); } catch {
+        return json(400, { error: 'Registry request must be valid JSON.', kind: 'bad_request' });
+      }
+      if (!isRecord(body) || typeof body.session_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.session_id)) {
+        return json(400, { error: 'A valid session_id is required.', kind: 'bad_request' });
+      }
+      const entries = (await this.readEntries()).filter((entry) => entry.session_id !== body.session_id);
+      await this.state.storage.put(REGISTRY_KEY, entries);
+      return json(200, { ok: true });
+    }
+    return json(404, { error: 'No such registry operation.', kind: 'not_found' });
+  }
+
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    const entries = await this.readEntries();
+    const expired = entries.filter((entry) => now - entry.last_activity_at >= IDLE_TTL_MS);
+    const active = entries.filter((entry) => now - entry.last_activity_at < IDLE_TTL_MS);
+    await this.state.storage.put(REGISTRY_KEY, active);
+    await this.deleteSessions(expired.map((entry) => entry.session_id));
+    if (active.length > 0) {
+      await this.state.storage.setAlarm(Math.min(...active.map((entry) => entry.last_activity_at + IDLE_TTL_MS)));
+    } else {
+      await this.state.storage.deleteAlarm();
+    }
+  }
+
+  private async readEntries(): Promise<RegistryEntry[]> {
+    const stored = await this.state.storage.get<unknown>(REGISTRY_KEY);
+    if (!Array.isArray(stored)) return [];
+    return stored.filter((entry): entry is RegistryEntry => isRecord(entry) &&
+      typeof entry.session_id === 'string' && /^[a-f0-9]{32}$/.test(entry.session_id) &&
+      typeof entry.last_activity_at === 'number' && Number.isFinite(entry.last_activity_at));
+  }
+
+  private async deleteSessions(ids: string[]): Promise<void> {
+    if (!this.env.PLAYBACK_SESSIONS) return;
+    await Promise.all(ids.map(async (id) => {
+      try {
+        const stub = this.env.PLAYBACK_SESSIONS!.get(this.env.PLAYBACK_SESSIONS!.idFromName(id));
+        await stub.fetch('https://playback-session.internal/session', { method: 'DELETE' });
+      } catch { /* the session's own idle alarm remains a cleanup backstop */ }
+    }));
+  }
+}
