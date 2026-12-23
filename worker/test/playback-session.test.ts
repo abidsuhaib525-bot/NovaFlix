@@ -123,7 +123,7 @@ describe('playback session Durable Object primitive', () => {
   it('rejects CR/LF header injection and out-of-range quality values', async () => {
     const fixture = makeObject();
     for (const body of [
-      { ...sessionBody, headers: [['Referer', 'https://media.example.com/\\r\\nHost: evil.example']] },
+      { ...sessionBody, headers: [['Referer', 'https://media.example.com/\r\nHost: evil.example']] },
       { ...sessionBody, max_height: 99999 },
     ]) {
       const response = await fixture.object.fetch(new Request('https://do.internal/session', {
