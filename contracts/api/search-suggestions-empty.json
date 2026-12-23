@@ -1,0 +1,11 @@
+{
+  "name": "empty search suggestions",
+  "request": {
+    "method": "GET",
+    "path": "/api/search/suggest?q="
+  },
+  "response": {
+    "status": 200,
+    "body": []
+  }
+}
