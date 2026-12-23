@@ -1,6 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { isAccessEmailAllowed, verifyCloudflareAccessJwt } from './access';
+import { handlePlaybackProxyRequest } from './playback-handler';
+import type { PlaybackSessionRecord } from './playback-session';
 
 type StoredValue = string | ArrayBuffer;
 
@@ -252,6 +254,31 @@ function storeUnavailable() {
 
 function notImplemented(feature: string) {
   return jsonError(501, 'unavailable', `${feature} is not migrated yet. See worker/MIGRATION.md for the remaining integration work.`);
+}
+
+function createPlaybackSessionId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function playbackSessionStub(env: Env, sessionId: string): DurableObjectStubLike | null {
+  if (!env.PLAYBACK_SESSIONS || !/^[a-f0-9]{32}$/.test(sessionId)) return null;
+  return env.PLAYBACK_SESSIONS.get(env.PLAYBACK_SESSIONS.idFromName(sessionId));
+}
+
+async function readPlaybackSession(stub: DurableObjectStubLike): Promise<PlaybackSessionRecord | null> {
+  const response = await stub.fetch('https://playback-session.internal/session');
+  if (!response.ok) return null;
+  let payload: unknown;
+  try { payload = await response.json(); } catch { return null; }
+  if (!isRecord(payload) || !isRecord(payload.session)) return null;
+  const session = payload.session;
+  if (typeof session.provider !== 'string' || typeof session.source_url !== 'string' ||
+      typeof session.target_host !== 'string' || !Array.isArray(session.headers) ||
+      !Array.isArray(session.subtitle_urls) || !Array.isArray(session.subtitles) ||
+      typeof session.source_label !== 'string' || typeof session.created_at !== 'number' ||
+      typeof session.last_activity_at !== 'number') return null;
+  return session as unknown as PlaybackSessionRecord;
 }
 
 app.use('/api/*', cors({
@@ -926,8 +953,81 @@ app.post('/api/downloads/:id/resume', () => notImplemented('Download resume'));
 app.post('/api/downloads/:id/cancel', () => notImplemented('Download cancellation'));
 app.delete('/api/downloads/:id', () => notImplemented('Download deletion'));
 
-app.post('/api/playback/session', () => notImplemented('Playback session creation'));
-app.get('/api/playback/:sid/*', () => notImplemented('Manifest and segment proxy'));
+app.post('/api/playback/session', async (c) => {
+  if (!c.env.PLAYBACK_SESSIONS || !(c.env.PLAYBACK_ALLOWED_HOSTS || '').trim()) {
+    return jsonError(503, 'unavailable', 'Playback Durable Object binding and owner-approved host allowlist must be configured.');
+  }
+  let input: unknown;
+  try { input = await c.req.json(); } catch {
+    return jsonError(400, 'bad_request', 'Request body must be valid JSON.');
+  }
+  if (!isRecord(input)) return jsonError(400, 'bad_request', 'Playback session body must be a JSON object.');
+
+  const sessionId = createPlaybackSessionId();
+  const stub = playbackSessionStub(c.env, sessionId);
+  if (!stub) return jsonError(503, 'unavailable', 'Playback session storage is not configured.');
+  try {
+    const created = await stub.fetch('https://playback-session.internal/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    let payload: unknown;
+    try { payload = await created.json(); } catch {
+      return jsonError(502, 'upstream', 'Playback session storage returned an invalid response.');
+    }
+    if (!created.ok || !isRecord(payload) || !isRecord(payload.session)) {
+      const status = created.status >= 400 && created.status <= 599 ? created.status : 502;
+      const kind = isRecord(payload) && typeof payload.kind === 'string' ? payload.kind : 'bad_request';
+      const message = isRecord(payload) && typeof payload.error === 'string' ? payload.error : 'Playback session request was rejected.';
+      return jsonError(status as 400 | 401 | 403 | 404 | 500 | 501 | 502 | 503, kind, message);
+    }
+    const session = payload.session as unknown as PlaybackSessionRecord;
+    const sourceUrl = new URL(session.source_url);
+    const proxyBase = `${new URL(c.req.url).origin}/api/playback/${sessionId}`;
+    const manifestPath = `/${sourceUrl.protocol.slice(0, -1)}/${sourceUrl.host}${sourceUrl.pathname}${sourceUrl.search}`;
+    const manifestUrl = proxyBase + manifestPath;
+    return c.json({
+      session_id: sessionId,
+      manifest_url: manifestUrl,
+      proxy_base: proxyBase,
+      // Keep the Rust response shape, but never return provider credentials to
+      // the browser. All upstream headers remain inside Durable Object storage.
+      source: {
+        provider: session.provider,
+        url: session.source_url,
+        headers: [],
+        subtitle: session.subtitle,
+        source_label: session.source_label,
+        max_height: session.max_height,
+      },
+    }, 201);
+  } catch {
+    return jsonError(502, 'upstream', 'Playback session storage is temporarily unavailable.');
+  }
+});
+
+app.on(['GET', 'HEAD'], '/api/playback/:sid/*', async (c) => {
+  const sessionId = c.req.param('sid');
+  const stub = playbackSessionStub(c.env, sessionId);
+  if (!stub) return jsonError(404, 'not_found', 'Playback session not found or expired.');
+  try {
+    const session = await readPlaybackSession(stub);
+    if (!session) return jsonError(404, 'not_found', 'Playback session not found or expired.');
+    const url = new URL(c.req.url);
+    const prefix = `/api/playback/${sessionId}`;
+    const pathAndQuery = url.pathname.slice(prefix.length) + url.search;
+    return await handlePlaybackProxyRequest(
+      c.req.method,
+      pathAndQuery,
+      c.req.header('range'),
+      session,
+      `${url.origin}${prefix}`,
+    );
+  } catch {
+    return jsonError(502, 'upstream', 'Playback proxy request could not be completed.');
+  }
+});
 
 // Playlist configuration is persisted, but this route does not fetch or proxy
 // media. The owner must add only playlists they own or are licensed to use.
