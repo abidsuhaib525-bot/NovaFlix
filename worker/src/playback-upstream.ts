@@ -91,6 +91,12 @@ async function readLimitedBody(response: Response, limit: number): Promise<Uint8
   return output;
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const output = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(output).set(bytes);
+  return output;
+}
+
 function parseContentRange(value: string | null): { start: number; end: number; total: number } | null {
   const match = value?.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
   if (!match) return null;
@@ -124,7 +130,7 @@ export async function fetchPlaybackSegmentChunked(
     const headers = new Headers(first.headers);
     headers.set('content-type', 'video/iso.segment');
     headers.set('content-length', String(bytes.byteLength));
-    return { ok: true, response: new Response(bytes, { status: 200, headers }), headers };
+    return { ok: true, response: new Response(toArrayBuffer(bytes), { status: 200, headers }), headers };
   }
 
   const firstRange = parseContentRange(first.response.headers.get('content-range'));
@@ -137,7 +143,7 @@ export async function fetchPlaybackSegmentChunked(
     const headers = new Headers(first.headers);
     headers.set('content-type', 'video/iso.segment');
     headers.set('content-length', String(firstBytes.byteLength));
-    return { ok: true, response: new Response(firstBytes, { status: 200, headers }), headers };
+    return { ok: true, response: new Response(toArrayBuffer(firstBytes), { status: 200, headers }), headers };
   }
 
   const ranges: Array<{ start: number; end: number }> = [];
