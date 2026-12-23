@@ -1459,4 +1459,4 @@ app.onError((error, c) => {
 
 export default app;
 
-export { PlaybackSessionDurableObject } from './playback-session';
+export { PlaybackSessionDurableObject, PlaybackSessionRegistryDurableObject } from './playback-session';
