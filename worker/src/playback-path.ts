@@ -30,7 +30,7 @@ export function resolvePlaybackTarget(
   session: Pick<PlaybackSessionRecord, 'target_host' | 'subtitle_urls'>,
 ): ResolvedPlaybackTarget | null {
   if (typeof pathAndQuery !== 'string' || !pathAndQuery.startsWith('/') ||
-      pathAndQuery.length > 8192 || pathAndQuery.includes('\\\\')) return null;
+      pathAndQuery.length > 8192 || pathAndQuery.includes('\\')) return null;
 
   let rawTarget: string;
   let kind: PlaybackTargetKind = 'media';
