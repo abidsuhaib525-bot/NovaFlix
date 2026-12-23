@@ -110,6 +110,49 @@ describe('composed playback proxy handler', () => {
     await expect(response.json()).resolves.toMatchObject({ kind: 'upstream' });
   });
 
+  it('reassembles a large DASH segment from validated parallel byte ranges', async () => {
+    const segment = new Uint8Array(220_000);
+    for (let index = 0; index < segment.length; index++) segment[index] = index % 251;
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get('range');
+      const match = range?.match(/^bytes=(\\d+)-(\\d+)$/);
+      if (!match) throw new Error('Expected a byte range');
+      const start = Number(match[1]);
+      const end = Math.min(Number(match[2]), segment.length - 1);
+      const chunk = segment.slice(start, end + 1);
+      return new Response(chunk.buffer as ArrayBuffer, {
+        status: 206,
+        headers: {
+          'content-range': `bytes ${start}-${end}/${segment.length}`,
+          'content-length': String(chunk.byteLength),
+          'content-type': 'application/octet-stream',
+        },
+      });
+    });
+    const response = await handlePlaybackProxyRequest(
+      'GET', '/https/media.example.com/dash/segment-1.m4s', undefined,
+      session, proxyBase, fetcher,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('video/iso.segment');
+    expect(response.headers.get('content-length')).toBe(String(segment.length));
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(segment);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects inconsistent DASH range responses instead of serving corrupted media', async () => {
+    const fetcher = vi.fn(async () => new Response(new Uint8Array(100).buffer as ArrayBuffer, {
+      status: 206,
+      headers: { 'content-range': 'bytes 0-99/200000', 'content-length': '100' },
+    }));
+    const response = await handlePlaybackProxyRequest(
+      'GET', '/https/media.example.com/dash/segment-1.m4s', undefined,
+      session, proxyBase, fetcher,
+    );
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'upstream' });
+  });
+
   it('returns an empty body for HEAD while preserving response metadata', async () => {
     const fetcher = vi.fn(async () => new Response(null, {
       status: 200,
