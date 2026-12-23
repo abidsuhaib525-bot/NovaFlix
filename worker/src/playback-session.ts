@@ -21,6 +21,7 @@ export interface PlaybackSubtitleRecord {
 export interface PlaybackSessionRecord {
   provider: string;
   source_url: string;
+  subtitle: string | null;
   target_host: string;
   headers: Array<[string, string]>;
   subtitle_urls: string[];
@@ -81,6 +82,7 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
   if (!Array.isArray(rawSubtitles) || rawSubtitles.length > 16) return null;
   const subtitleUrls: string[] = [];
   const subtitles: PlaybackSubtitleRecord[] = [];
+  let legacySubtitle: string | null = null;
   for (const item of rawSubtitles) {
     if (!isRecord(item) || typeof item.url !== 'string') return null;
     const subtitle = validatePlaybackSource(item.url, allowedHosts.join(','));
@@ -96,6 +98,7 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
     if (typeof value.subtitle !== 'string') return null;
     const subtitle = validatePlaybackSource(value.subtitle, allowedHosts.join(','));
     if (!subtitle) return null;
+    legacySubtitle = subtitle;
     if (!subtitleUrls.includes(subtitle)) subtitleUrls.push(subtitle);
   }
   // `subtitle` is a legacy single-track field in addition to `subtitles`.
@@ -110,6 +113,7 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
   return {
     provider,
     source_url: source,
+    subtitle: legacySubtitle,
     target_host: sourceUrl.hostname.toLowerCase().replace(/\.$/, ''),
     headers,
     subtitle_urls: subtitleUrls,
