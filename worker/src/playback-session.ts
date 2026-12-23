@@ -239,6 +239,8 @@ export class PlaybackSessionDurableObject {
           !this.isCacheableSegment(body.url, session)) {
         return json(400, { error: 'Invalid segment cache claim.', kind: 'bad_request' });
       }
+      const targetUrl = body.url;
+      const claimToken = body.token;
       const claimed = await this.state.storage.transaction(async (transaction) => {
         const now = Date.now();
         const stored = await transaction.get<unknown>(SEGMENT_LOCKS_KEY);
@@ -248,12 +250,12 @@ export class PlaybackSessionDurableObject {
             delete locks[key];
           }
         }
-        const current = locks[body.url];
+        const current = locks[targetUrl];
         if (isRecord(current) && typeof current.expires_at === 'number' && current.expires_at > now) {
           await transaction.put(SEGMENT_LOCKS_KEY, locks);
           return false;
         }
-        locks[body.url] = { token: body.token, expires_at: now + SEGMENT_LOCK_TTL_MS };
+        locks[targetUrl] = { token: claimToken, expires_at: now + SEGMENT_LOCK_TTL_MS };
         await transaction.put(SEGMENT_LOCKS_KEY, locks);
         return true;
       });
@@ -267,13 +269,15 @@ export class PlaybackSessionDurableObject {
       if (!isRecord(body) || typeof body.url !== 'string' || typeof body.token !== 'string') {
         return json(400, { error: 'Invalid segment cache release.', kind: 'bad_request' });
       }
+      const targetUrl = body.url;
+      const claimToken = body.token;
       const released = await this.state.storage.transaction(async (transaction) => {
         const stored = await transaction.get<unknown>(SEGMENT_LOCKS_KEY);
         if (!isRecord(stored)) return false;
         const locks = { ...stored };
-        const current = locks[body.url];
-        if (!isRecord(current) || current.token !== body.token) return false;
-        delete locks[body.url];
+        const current = locks[targetUrl];
+        if (!isRecord(current) || current.token !== claimToken) return false;
+        delete locks[targetUrl];
         await transaction.put(SEGMENT_LOCKS_KEY, locks);
         return true;
       });
