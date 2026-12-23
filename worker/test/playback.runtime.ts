@@ -1,5 +1,5 @@
 import { env as workerEnv, exports } from 'cloudflare:workers';
-import { runDurableObjectAlarm } from 'cloudflare:test';
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 
 interface RuntimeEnv {
@@ -8,6 +8,8 @@ interface RuntimeEnv {
 }
 
 const env = workerEnv as unknown as RuntimeEnv;
+const createdSessionIds: string[] = [];
+
 const sessionBody = {
   provider: 'moviebox',
   url: 'https://media.example.com/dash/master.mpd?signature=runtime-test',
@@ -28,6 +30,7 @@ async function createSession(): Promise<{ sessionId: string; stub: DurableObject
   const body = await response.json() as Record<string, unknown>;
   const sessionId = body.session_id;
   expect(typeof sessionId).toBe('string');
+  createdSessionIds.push(sessionId as string);
   const id = env.PLAYBACK_SESSIONS.idFromName(sessionId as string);
   return { sessionId: sessionId as string, stub: env.PLAYBACK_SESSIONS.get(id), body };
 }
@@ -37,7 +40,15 @@ describe('Cloudflare workerd playback runtime', () => {
     const registry = env.PLAYBACK_SESSION_REGISTRY.get(
       env.PLAYBACK_SESSION_REGISTRY.idFromName('global'),
     );
-    await registry.fetch('https://registry.internal/remove-all', { method: 'POST' });
+    for (const sessionId of createdSessionIds.splice(0)) {
+      const session = env.PLAYBACK_SESSIONS.get(env.PLAYBACK_SESSIONS.idFromName(sessionId));
+      await session.fetch('https://session.internal/session', { method: 'DELETE' });
+      await registry.fetch('https://registry.internal/remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+    }
   });
 
   it('creates a session through Hono and persists it in a real SQLite-backed Durable Object', async () => {
@@ -82,6 +93,7 @@ describe('Cloudflare workerd playback runtime', () => {
     expect(put.status).toBe(200);
     await expect(put.json()).resolves.toMatchObject({ ok: true, cached: true });
 
+    await evictDurableObject(created.stub);
     const get = await created.stub.fetch(
       'https://session.internal/cache?url=' +
         encodeURIComponent('https://media.example.com/dash/runtime-segment.m4s'),
@@ -108,12 +120,20 @@ describe('Cloudflare workerd playback runtime', () => {
     expect(newest.status).toBe(200);
   });
 
-  it('runs the Durable Object idle alarm in workerd and keeps an active session', async () => {
+  it('runs the Durable Object idle alarm in workerd and expires an idle session', async () => {
     const created = await createSession();
+    await runInDurableObject(created.stub as never, async (_instance, state) => {
+      const stored = await state.storage.get<Record<string, unknown>>('session:v1');
+      expect(stored).toBeDefined();
+      await state.storage.put('session:v1', {
+        ...stored,
+        last_activity_at: Date.now() - 11 * 60 * 1000,
+      });
+    });
+
     const ran = await runDurableObjectAlarm(created.stub);
     expect(ran).toBe(true);
-
     const response = await created.stub.fetch('https://session.internal/session');
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(404);
   });
 });
