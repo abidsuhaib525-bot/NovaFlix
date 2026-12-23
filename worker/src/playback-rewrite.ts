@@ -102,10 +102,13 @@ export function rewriteDashManifest(manifest: string, proxyBase: string, targetH
   let result = maxHeight ? filterDashRepresentations(manifest, maxHeight) : manifest;
   result = expandBareCodecs(result);
   const pinnedHost = targetHost.toLowerCase().replace(/\.$/, '');
+  if (!pinnedHost) return result;
+  // Route every absolute HTTP(S) reference through the session. The path
+  // resolver then permits only the pinned media host and registered subtitle
+  // hosts; leaving foreign URLs direct would bypass that session boundary.
   result = result.replace(/https?:\/\/[^\s"'<>]+/gi, (raw) => {
     const url = parseHttpUrl(raw);
-    if (!url || url.hostname.toLowerCase() !== pinnedHost) return raw;
-    return proxyUrl(url, proxyBase);
+    return url ? proxyUrl(url, proxyBase) : raw;
   });
   const subtitle = subtitleUrls[0];
   if (subtitle && result.includes('</Period>')) {
