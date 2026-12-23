@@ -61,6 +61,24 @@ async function listD1<T>(db: D1DatabaseLike, collection: string): Promise<T[]> {
   return result.results.map((row) => JSON.parse(row.payload_json) as T);
 }
 
+function mergeHistoryRows(rows: Record<string, unknown>[], input: Record<string, unknown>): Record<string, unknown>[] {
+  const provider = String(input.provider ?? '');
+  const subjectId = String(input.subject_id ?? '');
+  const existing = rows.find((item) => item.provider === provider && item.subject_id === subjectId);
+  const row = { ...input };
+  if (existing) {
+    if (row.cover_url == null && existing.cover_url != null) row.cover_url = existing.cover_url;
+    const sameEpisode = Number(existing.season ?? 0) === Number(row.season ?? 0) &&
+      Number(existing.episode ?? 0) === Number(row.episode ?? 0);
+    const oldTimestamp = Number(existing.timestamp ?? 0);
+    const newTimestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
+    if (sameEpisode && Number(existing.progress_seconds ?? 0) >= Number(row.progress_seconds ?? 0) &&
+        newTimestamp >= oldTimestamp && newTimestamp - oldTimestamp < 60) return rows;
+  }
+  const next = [row, ...rows.filter((item) => !(item.provider === provider && item.subject_id === subjectId))];
+  return next.sort((a, b) => Number(b.timestamp ?? 0) - Number(a.timestamp ?? 0)).slice(0, 100);
+}
+
 async function upsertD1History(db: D1DatabaseLike, input: Record<string, unknown>): Promise<void> {
   const provider = String(input.provider ?? '');
   const subjectId = String(input.subject_id ?? '');
@@ -675,8 +693,7 @@ app.post('/api/history', async (c) => {
     else {
       const kv = requireStore(c.env);
       const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
-      const identity = (x: Record<string, unknown>) => JSON.stringify([x.provider ?? '', x.subject_id ?? '']);
-      await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => identity(x) !== identity(row))]);
+      await writeArray(kv, 'history:v1', mergeHistoryRows(rows, row));
     }
     return c.json(ack());
   } catch (error) {
@@ -720,8 +737,7 @@ async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>,
     else {
       const kv = requireStore(c.env);
       const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
-      const key = (x: Record<string, unknown>) => JSON.stringify([x.provider, x.subject_id]);
-      await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => key(x) !== key(row))]);
+      await writeArray(kv, 'history:v1', mergeHistoryRows(rows, row));
     }
     return c.json(ack());
   } catch (error) {
