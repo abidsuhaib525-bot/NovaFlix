@@ -2,6 +2,8 @@ import { validatePlaybackSource } from './playback-security';
 
 const SESSION_KEY = 'session:v1';
 const SEGMENT_CACHE_KEY = 'segments:v1';
+const SEGMENT_LOCKS_KEY = 'segment-locks:v1';
+const SEGMENT_LOCK_TTL_MS = 25_000;
 const MAX_CACHED_SEGMENTS = 10;
 const MAX_CACHED_SEGMENT_BYTES = 4 * 1024 * 1024;
 const MAX_SESSION_CACHE_BYTES = 8 * 1024 * 1024;
@@ -36,12 +38,15 @@ export interface PlaybackSessionRecord {
   last_activity_at: number;
 }
 
-interface PlaybackStorage {
+interface PlaybackStorageTransaction {
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
   delete(key: string): Promise<boolean>;
+}
+interface PlaybackStorage extends PlaybackStorageTransaction {
   setAlarm(scheduledTime: number | Date): Promise<void>;
   deleteAlarm(): Promise<void>;
+  transaction<T>(closure: (transaction: PlaybackStorageTransaction) => Promise<T>): Promise<T>;
 }
 
 interface PlaybackObjectState { storage: PlaybackStorage; }
@@ -221,6 +226,58 @@ export class PlaybackSessionDurableObject {
           'x-content-type-options': 'nosniff',
         },
       });
+    }
+    if (url.pathname === '/cache/claim' && request.method === 'POST') {
+      const session = await this.activeSession();
+      if (!session) return json(404, { error: 'Playback session not found or expired.', kind: 'not_found' });
+      let body: unknown;
+      try { body = await request.json(); } catch {
+        return json(400, { error: 'Invalid segment cache claim.', kind: 'bad_request' });
+      }
+      if (!isRecord(body) || typeof body.url !== 'string' || typeof body.token !== 'string' ||
+          body.token.length < 8 || body.token.length > 128 || !/^[a-zA-Z0-9-]+$/.test(body.token) ||
+          !this.isCacheableSegment(body.url, session)) {
+        return json(400, { error: 'Invalid segment cache claim.', kind: 'bad_request' });
+      }
+      const claimed = await this.state.storage.transaction(async (transaction) => {
+        const now = Date.now();
+        const stored = await transaction.get<unknown>(SEGMENT_LOCKS_KEY);
+        const locks: Record<string, unknown> = isRecord(stored) ? { ...stored } : {};
+        for (const [key, value] of Object.entries(locks)) {
+          if (!isRecord(value) || typeof value.expires_at !== 'number' || value.expires_at <= now) {
+            delete locks[key];
+          }
+        }
+        const current = locks[body.url];
+        if (isRecord(current) && typeof current.expires_at === 'number' && current.expires_at > now) {
+          await transaction.put(SEGMENT_LOCKS_KEY, locks);
+          return false;
+        }
+        locks[body.url] = { token: body.token, expires_at: now + SEGMENT_LOCK_TTL_MS };
+        await transaction.put(SEGMENT_LOCKS_KEY, locks);
+        return true;
+      });
+      return json(claimed ? 200 : 202, { claimed });
+    }
+    if (url.pathname === '/cache/release' && request.method === 'POST') {
+      let body: unknown;
+      try { body = await request.json(); } catch {
+        return json(400, { error: 'Invalid segment cache release.', kind: 'bad_request' });
+      }
+      if (!isRecord(body) || typeof body.url !== 'string' || typeof body.token !== 'string') {
+        return json(400, { error: 'Invalid segment cache release.', kind: 'bad_request' });
+      }
+      const released = await this.state.storage.transaction(async (transaction) => {
+        const stored = await transaction.get<unknown>(SEGMENT_LOCKS_KEY);
+        if (!isRecord(stored)) return false;
+        const locks = { ...stored };
+        const current = locks[body.url];
+        if (!isRecord(current) || current.token !== body.token) return false;
+        delete locks[body.url];
+        await transaction.put(SEGMENT_LOCKS_KEY, locks);
+        return true;
+      });
+      return json(200, { released });
     }
     if (url.pathname === '/cache' && request.method === 'POST') {
       const session = await this.activeSession();
