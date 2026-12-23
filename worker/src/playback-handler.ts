@@ -15,7 +15,7 @@ function jsonError(status: number, kind: string, error: string): Response {
   });
 }
 
-async function readBoundedText(response: Response, limit: number): Promise<string | null> {
+async function readBoundedBytes(response: Response, limit: number): Promise<Uint8Array | null> {
   const declared = response.headers.get('content-length');
   if (declared !== null) {
     const size = Number(declared);
@@ -24,7 +24,7 @@ async function readBoundedText(response: Response, limit: number): Promise<strin
       return null;
     }
   }
-  if (!response.body) return '';
+  if (!response.body) return new Uint8Array();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -49,7 +49,17 @@ async function readBoundedText(response: Response, limit: number): Promise<strin
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(bytes);
+  return bytes;
+}
+
+async function readBoundedText(response: Response, limit: number): Promise<string | null> {
+  const bytes = await readBoundedBytes(response, limit);
+  return bytes === null ? null : new TextDecoder().decode(bytes);
+}
+
+interface PlaybackCacheStore {
+  get(url: string): Promise<Response | null>;
+  put(url: string, contentType: string, body: Uint8Array): Promise<void>;
 }
 
 function subtitleContentType(url: string): string {
@@ -79,6 +89,7 @@ export async function handlePlaybackProxyRequest(
   session: PlaybackSessionRecord,
   proxyBase: string,
   fetcher: typeof fetch = fetch,
+  cache?: PlaybackCacheStore,
 ): Promise<Response> {
   if (method !== 'GET' && method !== 'HEAD') {
     return jsonError(405, 'bad_request', 'Only GET and HEAD are supported.');
@@ -86,6 +97,18 @@ export async function handlePlaybackProxyRequest(
 
   const target = resolvePlaybackTarget(pathAndQuery, session);
   if (!target) return jsonError(403, 'forbidden', 'Host is not allowed for this playback session.');
+
+  const targetUrl = new URL(target.url);
+  const isDashSegment = target.kind === 'media' && targetUrl.pathname.toLowerCase().endsWith('.m4s');
+  if (cache && isDashSegment && method === 'GET' && range === undefined) {
+    try {
+      const cached = await cache.get(target.url);
+      if (cached?.ok) {
+        const cachedHeaders = responseHeaders(cached.headers);
+        return new Response(cached.body, { status: 200, headers: cachedHeaders });
+      }
+    } catch { /* cache failure must not prevent an otherwise authorized media fetch */ }
+  }
 
   const upstream = await fetchPlaybackUpstream(
     session,
@@ -117,7 +140,6 @@ export async function handlePlaybackProxyRequest(
     return new Response(body, { status: upstream.response.status, headers });
   }
 
-  const targetUrl = new URL(target.url);
   const path = targetUrl.pathname.toLowerCase();
   const isManifest = path.endsWith('.m3u8') || path.endsWith('.mpd');
   if (isManifest && range !== undefined) {
@@ -147,6 +169,21 @@ export async function handlePlaybackProxyRequest(
   if (method === 'HEAD') {
     try { await upstream.response.body?.cancel(); } catch { /* best-effort cleanup */ }
     return new Response(null, { status: upstream.response.status, headers });
+  }
+
+  if (cache && isDashSegment && method === 'GET' && range === undefined &&
+      upstream.response.status === 200) {
+    const declared = upstream.headers.get('content-length');
+    const size = declared === null ? null : Number(declared);
+    if (size !== null && Number.isSafeInteger(size) && size > 0 && size <= 4 * 1024 * 1024) {
+      const bytes = await readBoundedBytes(upstream.response, 4 * 1024 * 1024);
+      if (bytes === null) return jsonError(502, 'upstream', 'DASH segment exceeded the bounded cache read limit.');
+      try {
+        await cache.put(target.url, headers.get('content-type') || 'application/octet-stream', bytes);
+      } catch { /* the fetched segment remains playable if cache storage is unavailable */ }
+      headers.set('content-length', String(bytes.byteLength));
+      return new Response(bytes, { status: 200, headers });
+    }
   }
   return new Response(upstream.response.body, { status: upstream.response.status, headers });
 }
