@@ -53,6 +53,9 @@ jobs:
       - name: Run frontend tests
         working-directory: web
         run: npm test
+      - name: Exercise Durable Objects in the Cloudflare workerd runtime
+        working-directory: worker
+        run: npm run test:runtime
       - name: Validate Worker bundle and Durable Object bindings without deploying
         working-directory: worker
         run: npx wrangler deploy --dry-run --outdir /tmp/novaflix-worker-dry-run
