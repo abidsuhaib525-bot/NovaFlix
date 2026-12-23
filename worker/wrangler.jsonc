@@ -11,11 +11,13 @@
   },
   "durable_objects": {
     "bindings": [
-      { "name": "PLAYBACK_SESSIONS", "class_name": "PlaybackSessionDurableObject" }
+      { "name": "PLAYBACK_SESSIONS", "class_name": "PlaybackSessionDurableObject" },
+      { "name": "PLAYBACK_SESSION_REGISTRY", "class_name": "PlaybackSessionRegistryDurableObject" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["PlaybackSessionDurableObject"] }
+    { "tag": "v1", "new_sqlite_classes": ["PlaybackSessionDurableObject"] },
+    { "tag": "v2", "new_sqlite_classes": ["PlaybackSessionRegistryDurableObject"] }
   ],
   // After creating the D1 database, add its generated database_id here:
   // "d1_databases": [
