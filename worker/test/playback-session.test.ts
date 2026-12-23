@@ -120,6 +120,30 @@ describe('playback session Durable Object primitive', () => {
     expect(body.session.last_activity_at).toBeGreaterThan(active.last_activity_at);
   });
 
+  it('rejects unsupported provider identifiers', async () => {
+    const fixture = makeObject();
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...sessionBody, provider: 'arbitrary-provider' }),
+    }));
+    expect(response.status).toBe(400);
+  });
+
+  it('enforces the subtitle limit after merging legacy and list fields', async () => {
+    const fixture = makeObject('media.example.com, captions.example.net');
+    const subtitles = Array.from({ length: 16 }, (_, index) =>
+      `https://captions.example.net/track-${index}.vtt`);
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...sessionBody,
+        subtitle: 'https://captions.example.net/legacy.vtt',
+        subtitles,
+      }),
+    }));
+    expect(response.status).toBe(400);
+  });
+
   it('rejects CR/LF header injection and out-of-range quality values', async () => {
     const fixture = makeObject();
     for (const body of [
