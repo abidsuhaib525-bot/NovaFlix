@@ -8,6 +8,9 @@ interface RuntimeEnv {
 }
 
 const env = workerEnv as unknown as RuntimeEnv;
+const worker = exports as unknown as {
+  default: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
+};
 const createdSessionIds: string[] = [];
 
 const sessionBody = {
@@ -21,7 +24,7 @@ const sessionBody = {
 };
 
 async function createSession(): Promise<{ sessionId: string; stub: DurableObjectStub; body: Record<string, unknown> }> {
-  const response = await exports.default.fetch('https://novaflix.test/api/playback/session', {
+  const response = await worker.default.fetch('https://novaflix.test/api/playback/session', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(sessionBody),
