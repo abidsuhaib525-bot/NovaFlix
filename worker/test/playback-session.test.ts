@@ -161,6 +161,38 @@ describe('playback session Durable Object primitive', () => {
     }
   });
 
+  it('normalizes the provider aliases accepted by the Rust ProviderKind enum', async () => {
+    const fixture = makeObject();
+    for (const [alias, canonical] of [
+      ['movie_box', 'moviebox'],
+      ['4khdhub', 'fourkhdhub'],
+      ['four_k_hd_hub', 'fourkhdhub'],
+      ['bdix_circle_ftp', 'bdix_circleftp'],
+      ['bdix_dhaka_flix', 'bdix_dhakaflix'],
+      ['addon', 'addons'],
+    ]) {
+      const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...sessionBody, provider: alias }),
+      }));
+      expect(response.status).toBe(201);
+      const body = await response.json() as { session: PlaybackSessionRecord };
+      expect(body.session.provider).toBe(canonical);
+    }
+  });
+
+  it('uses the Rust provider label default and treats a zero quality cap as unset', async () => {
+    const fixture = makeObject();
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...sessionBody, source_label: undefined, max_height: 0 }),
+    }));
+    expect(response.status).toBe(201);
+    const body = await response.json() as { session: PlaybackSessionRecord };
+    expect(body.session.source_label).toBe('MovieBox');
+    expect(body.session.max_height).toBeNull();
+  });
+
   it('rejects unsupported provider identifiers', async () => {
     const fixture = makeObject();
     const response = await fixture.object.fetch(new Request('https://do.internal/session', {
