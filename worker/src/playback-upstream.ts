@@ -15,11 +15,11 @@ export type PlaybackUpstreamMethod = 'GET' | 'HEAD';
 
 export type PlaybackUpstreamResult =
   | { ok: true; response: Response; headers: Headers }
+  | { ok: false; status: 400 | 502; error: string };
+
+function validRange(value: string): boolean {
   if (value.length > 128 || !/^bytes=\d+-\d*$/.test(value)) return false;
   const match = /^bytes=(\d+)-(\d*)$/.exec(value);
-function validRange(value: string): boolean {
-  if (value.length > 128 || !/^bytes=\\d+-\\d*$/.test(value)) return false;
-  const match = /^bytes=(\\d+)-(\\d*)$/.exec(value);
   if (!match?.[1]) return false;
   const start = Number(match[1]);
   const end = match[2] ? Number(match[2]) : start;
@@ -38,7 +38,6 @@ export function buildPlaybackRequestHeaders(
   for (const [name, value] of session.headers) {
     const normalized = name.toLowerCase();
     if (!sameHost && normalized !== 'user-agent' && normalized !== 'referer') continue;
-    // These are forbidden or hop-by-hop in the Worker fetch runtime.
     if (['host', 'connection', 'content-length', 'transfer-encoding', 'cookie',
       'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip'].includes(normalized)) continue;
     try {
