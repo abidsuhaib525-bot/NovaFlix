@@ -47,8 +47,7 @@ const BARE_CODECS: ReadonlyArray<readonly [string, string]> = [
 function expandBareCodecs(manifest: string): string {
   let result = manifest;
   for (const [bare, full] of BARE_CODECS) {
-    const pattern = new RegExp('codecs=(["\'])' + bare + '\\1', 'g');
-    result = result.replace(pattern, 'codecs="' + full + '"');
+    result = result.replace('codecs="' + bare + '"', 'codecs="' + full + '"');
   }
   return result;
 }
