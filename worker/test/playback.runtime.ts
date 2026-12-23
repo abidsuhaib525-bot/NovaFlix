@@ -136,7 +136,7 @@ describe('Cloudflare workerd playback runtime', () => {
 
   it('rejects upstream redirects in the actual Worker route without following them', async () => {
     const created = await createSession();
-    const upstream = vi.fn(async () => new Response(null, {
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _options?: RequestInit) => new Response(null, {
       status: 302,
       headers: { location: 'https://evil.example/redirect-target.m3u8' },
     }));
