@@ -128,7 +128,7 @@ describe('Cloudflare workerd playback runtime', () => {
     const upstream = vi.fn(async (input: RequestInfo | URL) => {
       requestedUrl = String(input);
       return new Response(
-        '#EXTM3U\\n#EXTINF:4,\\nsegment.ts\\n',
+        '#EXTM3U\n#EXTINF:4,\nsegment.ts\n',
         { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } },
       );
     });
