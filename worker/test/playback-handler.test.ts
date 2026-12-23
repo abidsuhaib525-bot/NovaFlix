@@ -115,7 +115,7 @@ describe('composed playback proxy handler', () => {
     for (let index = 0; index < segment.length; index++) segment[index] = index % 251;
     const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const range = new Headers(init?.headers).get('range');
-      const match = range?.match(/^bytes=(\\d+)-(\\d+)$/);
+      const match = range?.match(/^bytes=(\d+)-(\d+)$/);
       if (!match) throw new Error('Expected a byte range');
       const start = Number(match[1]);
       const end = Math.min(Number(match[2]), segment.length - 1);
