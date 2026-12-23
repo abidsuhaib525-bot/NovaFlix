@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import app from '../src/index';
+import { PlaybackSessionDurableObject } from '../src/playback-session';
+
+function makePlaybackNamespace(allowedHosts = 'media.example.com,captions.example.net') {
+  const objects = new Map<string, PlaybackSessionDurableObject>();
+  return {
+    idFromName: (name: string) => name,
+    get: (id: string) => {
+      let object = objects.get(id);
+      if (!object) {
+        const values = new Map<string, unknown>();
+        const state = {
+          storage: {
+            get: async <T>(key: string) => values.get(key) as T | undefined,
+            put: async <T>(key: string, value: T) => { values.set(key, value); },
+            delete: async (key: string) => values.delete(key),
+            setAlarm: async (_when: number | Date) => undefined,
+            deleteAlarm: async () => undefined,
+          },
+        };
+        object = new PlaybackSessionDurableObject(state as never, {
+          PLAYBACK_ALLOWED_HOSTS: allowedHosts,
+        });
+        objects.set(id, object);
+      }
+      return {
+        fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+          object!.fetch(input instanceof Request ? input : new Request(input, init)),
+      };
+    },
+  };
+}
+
+const env = (allowedHosts?: string) => ({
+  APP_ENV: 'development',
+  ACCESS_AUTH_DISABLED: 'true',
+  PLAYBACK_ALLOWED_HOSTS: allowedHosts ?? 'media.example.com,captions.example.net',
+  PLAYBACK_SESSIONS: makePlaybackNamespace(allowedHosts ?? 'media.example.com,captions.example.net'),
+});
+
+const sourceBody = {
+  provider: 'movie_box',
+  url: 'https://media.example.com/master/index.m3u8?sig=abc',
+  headers: [['Referer', 'https://media.example.com/'], ['X-Client-Token', 'private-token']],
+  subtitle: 'https://captions.example.net/en.vtt',
+  subtitles: [{ url: 'https://captions.example.net/ur.vtt', lang: 'ur', label: 'Urdu' }],
+  source_label: 'Direct',
+  max_height: null,
+};
+
+describe('generic playback routes', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('creates a Durable Object session and returns the Rust-compatible response shape without exposing credentials', async () => {
+    const response = await app.request('/api/playback/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(sourceBody),
+    }, env());
+    expect(response.status).toBe(201);
+    const body = await response.json() as {
+      session_id: string;
+      manifest_url: string;
+      proxy_base: string;
+      source: { provider: string; headers: unknown[]; subtitle: string | null; source_label: string };
+    };
+    expect(body.session_id).toMatch(/^[a-f0-9]{32}$/);
+    expect(body.proxy_base).toContain('/api/playback/' + body.session_id);
+    expect(body.manifest_url).toContain('/https/media.example.com/master/index.m3u8?sig=abc');
+    expect(body.source).toMatchObject({
+      provider: 'moviebox',
+      headers: [],
+      subtitle: 'https://captions.example.net/en.vtt',
+      source_label: 'Direct',
+    });
+    expect(JSON.stringify(body)).not.toContain('private-token');
+  });
+
+  it('fails closed when the playback host allowlist or Durable Object binding is unavailable', async () => {
+    const noAllowlist = await app.request('/api/playback/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sourceBody),
+    }, { ...env(''), PLAYBACK_ALLOWED_HOSTS: '' });
+    expect(noAllowlist.status).toBe(503);
+
+    const noBinding = await app.request('/api/playback/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sourceBody),
+    }, { ...env(), PLAYBACK_SESSIONS: undefined });
+    expect(noBinding.status).toBe(503);
+  });
+
+  it('rejects a source outside the owner allowlist', async () => {
+    const response = await app.request('/api/playback/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...sourceBody, url: 'https://unapproved.example.net/master.m3u8' }),
+    }, env());
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'bad_request' });
+  });
+
+  it('proxies a session manifest through the composed path and rewrite pipeline', async () => {
+    const upstream = vi.fn(async () => new Response('#EXTM3U\n#EXTINF:4,\nsegment-1.ts\n', {
+      headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+    const create = await app.request('/api/playback/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sourceBody),
+    }, env());
+    const created = await create.json() as { manifest_url: string };
+    const manifestUrl = new URL(created.manifest_url);
+    const response = await app.request(manifestUrl.pathname + manifestUrl.search, {}, env());
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(
+      created.manifest_url.replace('/index.m3u8?sig=abc', '/segment-1.ts'),
+    );
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it('returns 404 for unknown session IDs and does not fetch upstream', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const response = await app.request('/api/playback/00000000000000000000000000000000/https/media.example.com/a.mp4', {}, env());
+    expect(response.status).toBe(404);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+});
