@@ -103,12 +103,13 @@ describe('generic playback routes', () => {
       headers: { 'content-type': 'application/vnd.apple.mpegurl' },
     }));
     vi.stubGlobal('fetch', upstream);
+    const bindings = env();
     const create = await app.request('/api/playback/session', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(sourceBody),
-    }, env());
+    }, bindings);
     const created = await create.json() as { manifest_url: string };
     const manifestUrl = new URL(created.manifest_url);
-    const response = await app.request(manifestUrl.pathname + manifestUrl.search, {}, env());
+    const response = await app.request(manifestUrl.pathname + manifestUrl.search, {}, bindings);
     expect(response.status).toBe(200);
     expect(await response.text()).toContain(
       created.manifest_url.replace('/index.m3u8?sig=abc', '/segment-1.ts'),
