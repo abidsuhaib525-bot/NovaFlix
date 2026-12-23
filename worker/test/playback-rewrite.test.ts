@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { filterDashRepresentations, rewriteDashManifest, rewriteHlsPlaylist, rewritePlaybackManifest } from '../src/playback-rewrite';
+import {
+  filterDashRepresentations,
+  rewriteDashManifest,
+  rewriteHlsPlaylist,
+  rewritePlaybackManifest,
+} from '../src/playback-rewrite';
 
 describe('DASH manifest rewriting', () => {
   it('rewrites pinned absolute URLs while preserving relative templates and foreign URLs', () => {
@@ -38,70 +43,7 @@ describe('DASH manifest rewriting', () => {
     const out = filterDashRepresentations(input, 480);
     expect(out).toContain('<BaseURL>low.mp4</BaseURL>');
     expect(out).not.toContain('id="drop"');
-    expect(out).not.toContain('high-$Number
-    const input = '<MPD><Representation id="720" height="720"/><Representation id="1080" height="1080"/></MPD>';
-    const out = filterDashRepresentations(input, 360);
-    expect(out).toContain('id="720"');
-    expect(out).not.toContain('id="1080"');
-  });
-
-  it('rejects oversized manifests', () => {
-    expect(() => rewriteDashManifest('x'.repeat(2_000_001), '/p', 'media.example.com')).toThrow();
-  });
-});
-
-describe('HLS playlist rewriting', () => {
-  it('rewrites relative variants and segments against the playlist URL', () => {
-    const input = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvideo/720/index.m3u8\n#EXTINF:4,\nseg-001.ts\n';
-    const out = rewriteHlsPlaylist(input, '/api/playback/SID', 'https://media.example.com/master/list.m3u8?token=x');
-    expect(out).toContain('/api/playback/SID/https/media.example.com/master/video/720/index.m3u8');
-    expect(out).toContain('/api/playback/SID/https/media.example.com/master/seg-001.ts');
-  });
-
-  it('rewrites URI attributes and absolute/protocol-relative references', () => {
-    const input = '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="keys/key.bin"\n//cdn.example.net/chunk.ts\nhttps://media.example.com/segment.ts?sig=1';
-    const out = rewriteHlsPlaylist(input, '/p', 'https://media.example.com/live/index.m3u8');
-    expect(out).toContain('URI="/p/https/media.example.com/live/keys/key.bin"');
-    expect(out).toContain('/p/https/cdn.example.net/chunk.ts');
-    expect(out).toContain('/p/https/media.example.com/segment.ts?sig=1');
-  });
-
-  it('preserves data URIs and non-HTTP schemes', () => {
-    const input = '#EXTM3U\ndata:application/octet-stream;base64,AAAA\nskd://license.example/key';
-    const out = rewriteHlsPlaylist(input, '/p', 'https://media.example.com/index.m3u8');
-    expect(out).toContain('data:application/octet-stream;base64,AAAA');
-    expect(out).toContain('skd://license.example/key');
-  });
-
-  it('rejects invalid bases and oversized playlists', () => {
-    expect(() => rewriteHlsPlaylist('#EXTM3U', '/p', 'file:///tmp/list')).toThrow();
-    expect(() => rewriteHlsPlaylist('x'.repeat(2_000_001), '/p', 'https://media.example.com/a.m3u8')).toThrow();
-  });
-});
-describe('playback manifest dispatch', () => {
-  it('selects HLS rewriting and its browser MIME type by URL extension', () => {
-    const result = rewritePlaybackManifest('#EXTM3U\nsegment.ts', 'https://media.example.com/live/index.m3u8', '/p', {
-      target_host: 'media.example.com', subtitle_urls: [], max_height: null,
-    });
-    expect(result?.contentType).toBe('application/vnd.apple.mpegurl');
-    expect(result?.body).toContain('/p/https/media.example.com/live/segment.ts');
-  });
-
-  it('selects DASH rewriting and its browser MIME type by URL extension', () => {
-    const result = rewritePlaybackManifest('<MPD><Period><BaseURL>https://media.example.com/a.mp4</BaseURL></Period></MPD>', 'https://media.example.com/manifest.mpd', '/p', {
-      target_host: 'media.example.com', subtitle_urls: [], max_height: null,
-    });
-    expect(result?.contentType).toBe('application/dash+xml');
-    expect(result?.body).toContain('/p/https/media.example.com/a.mp4');
-  });
-
-  it('does not rewrite non-manifest targets', () => {
-    expect(rewritePlaybackManifest('bytes', 'https://media.example.com/video.mp4', '/p', {
-      target_host: 'media.example.com', subtitle_urls: [], max_height: null,
-    })).toBeNull();
-  });
-});
-);
+    expect(out).not.toContain('high-$Number$.m4s');
     expect(out).toContain('</Representation></MPD>');
   });
 
@@ -145,6 +87,7 @@ describe('HLS playlist rewriting', () => {
     expect(() => rewriteHlsPlaylist('x'.repeat(2_000_001), '/p', 'https://media.example.com/a.m3u8')).toThrow();
   });
 });
+
 describe('playback manifest dispatch', () => {
   it('selects HLS rewriting and its browser MIME type by URL extension', () => {
     const result = rewritePlaybackManifest('#EXTM3U\nsegment.ts', 'https://media.example.com/live/index.m3u8', '/p', {
