@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
-import { PlaybackSessionDurableObject } from '../src/playback-session';
+import { PlaybackSessionDurableObject, PlaybackSessionRegistryDurableObject } from '../src/playback-session';
 
 function makePlaybackNamespace(allowedHosts = 'media.example.com,captions.example.net') {
   const objects = new Map<string, PlaybackSessionDurableObject>();
@@ -32,12 +32,40 @@ function makePlaybackNamespace(allowedHosts = 'media.example.com,captions.exampl
   };
 }
 
-const env = (allowedHosts?: string) => ({
-  APP_ENV: 'development',
-  ACCESS_AUTH_DISABLED: 'true',
-  PLAYBACK_ALLOWED_HOSTS: allowedHosts ?? 'media.example.com,captions.example.net',
-  PLAYBACK_SESSIONS: makePlaybackNamespace(allowedHosts ?? 'media.example.com,captions.example.net'),
-});
+function makePlaybackRegistryNamespace(sessions: ReturnType<typeof makePlaybackNamespace>) {
+  const values = new Map<string, unknown>();
+  const state = {
+    storage: {
+      get: async <T>(key: string) => values.get(key) as T | undefined,
+      put: async <T>(key: string, value: T) => { values.set(key, value); },
+      delete: async (key: string) => values.delete(key),
+      setAlarm: async (_when: number | Date) => undefined,
+      deleteAlarm: async () => undefined,
+    },
+  };
+  const object = new PlaybackSessionRegistryDurableObject(state as never, {
+    PLAYBACK_SESSIONS: sessions,
+  });
+  return {
+    idFromName: (name: string) => name,
+    get: (_id: string) => ({
+      fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+        object.fetch(input instanceof Request ? input : new Request(input, init)),
+    }),
+  };
+}
+
+const env = (allowedHosts?: string) => {
+  const hosts = allowedHosts ?? 'media.example.com,captions.example.net';
+  const sessions = makePlaybackNamespace(hosts);
+  return {
+    APP_ENV: 'development',
+    ACCESS_AUTH_DISABLED: 'true',
+    PLAYBACK_ALLOWED_HOSTS: hosts,
+    PLAYBACK_SESSIONS: sessions,
+    PLAYBACK_SESSION_REGISTRY: makePlaybackRegistryNamespace(sessions),
+  };
+};
 
 const sourceBody = {
   provider: 'movie_box',
