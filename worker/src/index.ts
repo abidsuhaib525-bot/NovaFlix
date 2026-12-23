@@ -61,12 +61,35 @@ async function listD1<T>(db: D1DatabaseLike, collection: string): Promise<T[]> {
   return result.results.map((row) => JSON.parse(row.payload_json) as T);
 }
 
-async function upsertD1History(db: D1DatabaseLike, row: Record<string, unknown>): Promise<void> {
-  const provider = String(row.provider ?? '');
-  const subjectId = String(row.subject_id ?? '');
+async function upsertD1History(db: D1DatabaseLike, input: Record<string, unknown>): Promise<void> {
+  const provider = String(input.provider ?? '');
+  const subjectId = String(input.subject_id ?? '');
   // Rust HistoryManager stores one latest-progress row per title, not one row per episode.
   const key = JSON.stringify([provider, subjectId]);
+  const existing = await db.prepare(
+    "SELECT payload_json FROM library_items WHERE collection = 'history' AND item_key = ?"
+  ).bind(key).first<{ payload_json: string }>();
+  let row = { ...input };
+  if (existing?.payload_json) {
+    let previous: Record<string, unknown> | null = null;
+    try {
+      const parsed: unknown = JSON.parse(existing.payload_json);
+      if (isRecord(parsed)) previous = parsed;
+    } catch { /* Replace corrupt legacy payloads with the new valid item. */ }
+    if (previous) {
+      if (row.cover_url == null && previous.cover_url != null) row.cover_url = previous.cover_url;
+      const sameEpisode = Number(previous.season ?? 0) === Number(row.season ?? 0) &&
+        Number(previous.episode ?? 0) === Number(row.episode ?? 0);
+      const oldProgress = Number(previous.progress_seconds ?? 0);
+      const newProgress = Number(row.progress_seconds ?? 0);
+      const oldTimestamp = Number(previous.timestamp ?? 0);
+      const newTimestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
+      if (sameEpisode && oldProgress >= newProgress && newTimestamp >= oldTimestamp &&
+          newTimestamp - oldTimestamp < 60) return;
+    }
+  }
   const timestamp = Number(row.timestamp ?? Math.floor(Date.now() / 1000));
+  row.timestamp = timestamp;
   await db.prepare(`INSERT INTO library_items
     (collection, item_key, provider, subject_id, sort_time, enabled, payload_json)
     VALUES ('history', ?, ?, ?, ?, 1, ?)
@@ -74,6 +97,12 @@ async function upsertD1History(db: D1DatabaseLike, row: Record<string, unknown>)
       provider = excluded.provider, subject_id = excluded.subject_id,
       sort_time = excluded.sort_time, enabled = 1, payload_json = excluded.payload_json`)
     .bind(key, provider, subjectId, timestamp, JSON.stringify(row)).run();
+  // Match Rust HistoryManager's 100-entry cap, retaining the newest titles.
+  await db.prepare(`DELETE FROM library_items
+    WHERE collection = 'history' AND item_key NOT IN (
+      SELECT item_key FROM library_items WHERE collection = 'history'
+      ORDER BY sort_time DESC LIMIT 100
+    )`).run();
 }
 
 async function toggleD1Favorite(db: D1DatabaseLike, row: Record<string, unknown>): Promise<boolean> {
@@ -691,7 +720,7 @@ async function saveProgress(c: Context<{ Bindings: Env; Variables: Variables }>,
     else {
       const kv = requireStore(c.env);
       const rows = await readArray<Record<string, unknown>>(kv, 'history:v1');
-      const key = (x: Record<string, unknown>) => JSON.stringify([x.provider, x.subject_id, x.season ?? 0, x.episode ?? 0]);
+      const key = (x: Record<string, unknown>) => JSON.stringify([x.provider, x.subject_id]);
       await writeArray(kv, 'history:v1', [row, ...rows.filter((x) => key(x) !== key(row))]);
     }
     return c.json(ack());
