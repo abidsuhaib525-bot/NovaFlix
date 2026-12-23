@@ -15,8 +15,8 @@ export type PlaybackUpstreamMethod = 'GET' | 'HEAD';
 
 export type PlaybackUpstreamResult =
   | { ok: true; response: Response; headers: Headers }
-  | { ok: false; status: 400 | 502; error: string };
-
+  if (value.length > 128 || !/^bytes=\d+-\d*$/.test(value)) return false;
+  const match = /^bytes=(\d+)-(\d*)$/.exec(value);
 function validRange(value: string): boolean {
   if (value.length > 128 || !/^bytes=\\d+-\\d*$/.test(value)) return false;
   const match = /^bytes=(\\d+)-(\\d*)$/.exec(value);
