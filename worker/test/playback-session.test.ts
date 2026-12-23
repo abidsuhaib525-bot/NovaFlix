@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PlaybackSessionDurableObject, type PlaybackSessionRecord } from '../src/playback-session';
+import { PlaybackSessionDurableObject, PlaybackSessionRegistryDurableObject, type PlaybackSessionRecord } from '../src/playback-session';
 
 function makeObject(allowedHosts = 'media.example.com, captions.example.net') {
   const values = new Map<string, unknown>();
@@ -249,4 +249,80 @@ describe('playback session Durable Object primitive', () => {
     }
   });
 
+});
+
+
+describe('playback session registry Durable Object', () => {
+  function makeRegistry() {
+    const values = new Map<string, unknown>();
+    const deleted: string[] = [];
+    const state = {
+      storage: {
+        get: async <T>(key: string) => values.get(key) as T | undefined,
+        put: async <T>(key: string, value: T) => { values.set(key, value); },
+        delete: async (key: string) => values.delete(key),
+        setAlarm: async (_when: number | Date) => undefined,
+        deleteAlarm: async () => undefined,
+      },
+    };
+    const object = new PlaybackSessionRegistryDurableObject(state, {
+      PLAYBACK_SESSIONS: {
+        idFromName: (name: string) => name,
+        get: (id: unknown) => ({
+          fetch: async (_input: Request | string, init?: RequestInit) => {
+            if (init?.method === 'DELETE') deleted.push(String(id));
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          },
+        }),
+      },
+    });
+    return { object, values, deleted };
+  }
+
+  const register = (object: PlaybackSessionRegistryDurableObject, sessionId: string) =>
+    object.fetch(new Request('https://registry.internal/register', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId }),
+    }));
+
+  it('enforces the Rust eight-session cap and deletes the least-recently-active session', async () => {
+    const fixture = makeRegistry();
+    const ids = Array.from({ length: 9 }, (_, index) => index.toString(16).padStart(32, '0'));
+    for (const id of ids.slice(0, 8)) expect((await register(fixture.object, id)).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const touch = await fixture.object.fetch(new Request('https://registry.internal/touch', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session_id: ids[0] }),
+    }));
+    expect(touch.status).toBe(200);
+    const ninth = await register(fixture.object, ids[8]);
+    expect(ninth.status).toBe(200);
+    const result = await ninth.json() as { active_sessions: number; evicted: number };
+    expect(result).toMatchObject({ active_sessions: 8, evicted: 1 });
+    expect(fixture.deleted).toEqual([ids[1]]);
+    const active = fixture.values.get('sessions:v1') as Array<{ session_id: string }>;
+    expect(active.map((entry) => entry.session_id)).not.toContain(ids[1]);
+    expect(active.map((entry) => entry.session_id)).toContain(ids[0]);
+  });
+
+  it('rejects touches for sessions that are not registered', async () => {
+    const fixture = makeRegistry();
+    const response = await fixture.object.fetch(new Request('https://registry.internal/touch', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session_id: 'f'.repeat(32) }),
+    }));
+    expect(response.status).toBe(404);
+  });
+
+  it('removes a session from the registry explicitly', async () => {
+    const fixture = makeRegistry();
+    const id = 'a'.repeat(32);
+    await register(fixture.object, id);
+    const response = await fixture.object.fetch(new Request('https://registry.internal/remove', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session_id: id }),
+    }));
+    expect(response.status).toBe(200);
+    expect(fixture.values.get('sessions:v1')).toEqual([]);
+  });
 });
