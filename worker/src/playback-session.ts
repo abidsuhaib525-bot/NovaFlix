@@ -217,30 +217,26 @@ export class PlaybackSessionDurableObject {
       if (!target || !this.isCacheableSegment(target, session)) {
         return json(400, { error: 'Only pinned-host DASH media segments can be cached.', kind: 'bad_request' });
       }
-      const entry = (await this.readSegmentCache()).find((item) => item.url === target);
-      if (!entry) return json(404, { error: 'Segment cache miss.', kind: 'not_found' });
-      const body = await this.state.storage.get<ArrayBuffer>(segmentCacheEntryKey(target));
-      if (!(body instanceof ArrayBuffer) || body.byteLength !== entry.size) {
-        await this.state.storage.transaction(async (transaction) => {
-          const entries = (await this.readSegmentCache(transaction)).filter((item) => item.url !== target);
-          await transaction.put(SEGMENT_CACHE_KEY, entries);
-          await transaction.delete(segmentCacheEntryKey(target));
-        });
-        return json(404, { error: 'Segment cache entry is incomplete.', kind: 'not_found' });
-      }
-      await this.state.storage.transaction(async (transaction) => {
+      const cached = await this.state.storage.transaction(async (transaction) => {
         const entries = await this.readSegmentCache(transaction);
-        const current = entries.find((item) => item.url === target);
-        if (current) {
-          current.accessed_at = Date.now();
-          await transaction.put(SEGMENT_CACHE_KEY, entries);
+        const entry = entries.find((item) => item.url === target);
+        if (!entry) return null;
+        const body = await transaction.get<ArrayBuffer>(segmentCacheEntryKey(target));
+        if (!(body instanceof ArrayBuffer) || body.byteLength !== entry.size) {
+          await transaction.put(SEGMENT_CACHE_KEY, entries.filter((item) => item.url !== target));
+          await transaction.delete(segmentCacheEntryKey(target));
+          return null;
         }
+        entry.accessed_at = Date.now();
+        await transaction.put(SEGMENT_CACHE_KEY, entries);
+        return { body, content_type: entry.content_type };
       });
-      return new Response(body.slice(0), {
+      if (!cached) return json(404, { error: 'Segment cache miss or incomplete entry.', kind: 'not_found' });
+      return new Response(cached.body.slice(0), {
         status: 200,
         headers: {
-          'content-type': entry.content_type,
-          'content-length': String(body.byteLength),
+          'content-type': cached.content_type,
+          'content-length': String(cached.body.byteLength),
           'cache-control': 'private, max-age=30',
           'x-content-type-options': 'nosniff',
         },
