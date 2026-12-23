@@ -54,19 +54,43 @@ function expandBareCodecs(manifest: string): string {
 
 export function filterDashRepresentations(manifest: string, maxHeight: number): string {
   if (!Number.isInteger(maxHeight) || maxHeight <= 0) return manifest;
-  const blocks = [...manifest.matchAll(/<Representation\b[\s\S]*?(?:\/>|<\/Representation>)/g)];
-  const heights = blocks.map((match) => {
-    const value = /\bheight=["'](\d+)["']/.exec(match[0])?.[1];
-    return value === undefined ? null : Number(value);
-  }).filter((value): value is number => value !== null);
-  if (heights.length === 0) return manifest;
-  const ceiling = heights.some((height) => height <= maxHeight) ? maxHeight : Math.min(...heights);
+  const representations: Array<{ start: number; end: number; height: number | null }> = [];
+  let cursor = 0;
+  while (cursor < manifest.length) {
+    const relative = manifest.slice(cursor).indexOf('<Representation');
+    if (relative < 0) break;
+    const start = cursor + relative;
+    const tagEnd = manifest.indexOf('>', start);
+    if (tagEnd < 0) break;
+    const openingTag = manifest.slice(start, tagEnd + 1);
+    let end: number;
+    if (openingTag.endsWith('/>')) {
+      end = tagEnd + 1;
+    } else {
+      const closingRelative = manifest.slice(tagEnd + 1).indexOf('</Representation>');
+      if (closingRelative < 0) {
+        cursor = tagEnd + 1;
+        continue;
+      }
+      end = tagEnd + 1 + closingRelative + '</Representation>'.length;
+    }
+    const block = manifest.slice(start, end);
+    const rawHeight = /\bheight=["'](\d+)["']/.exec(block)?.[1];
+    representations.push({ start, end, height: rawHeight === undefined ? null : Number(rawHeight) });
+    cursor = end;
+  }
+
+  const videoHeights = representations
+    .map((entry) => entry.height)
+    .filter((height): height is number => height !== null);
+  if (videoHeights.length === 0) return manifest;
+  const ceiling = videoHeights.some((height) => height <= maxHeight) ? maxHeight : Math.min(...videoHeights);
+
   let result = manifest;
-  for (let index = blocks.length - 1; index >= 0; index--) {
-    const match = blocks[index];
-    const height = match?.[0].match(/\bheight=["'](\d+)["']/)?.[1];
-    if (match && height !== undefined && Number(height) > ceiling) {
-      result = result.slice(0, match.index) + result.slice(match.index + match[0].length);
+  for (let index = representations.length - 1; index >= 0; index--) {
+    const entry = representations[index];
+    if (entry?.height !== null && entry?.height !== undefined && entry.height > ceiling) {
+      result = result.slice(0, entry.start) + result.slice(entry.end);
     }
   }
   return result;
