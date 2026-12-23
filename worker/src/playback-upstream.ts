@@ -153,6 +153,9 @@ export async function fetchPlaybackSegmentChunked(
   for (let start = firstBytes.byteLength; start < firstRange.total; start += DASH_RANGE_CHUNK_BYTES) {
     ranges.push({ start, end: Math.min(start + DASH_RANGE_CHUNK_BYTES - 1, firstRange.total - 1) });
   }
+  if (ranges.length + 1 > MAX_DASH_RANGE_REQUESTS) {
+    return { ok: false, status: 502, error: 'DASH segment would exceed the Worker external-subrequest budget.' };
+  }
   const chunks: Uint8Array[] = [firstBytes];
   for (let offset = 0; offset < ranges.length; offset += DASH_RANGE_CONCURRENCY) {
     const batch = ranges.slice(offset, offset + DASH_RANGE_CONCURRENCY);
