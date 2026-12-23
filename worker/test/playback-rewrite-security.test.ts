@@ -16,7 +16,7 @@ describe('rewritten playback URL authorization boundary', () => {
     );
     const path = playlist.split('\n').find((line) => line.includes('/https/'));
     expect(path).toBe('/api/playback/session-id/https/media.example.com/live/segment-001.ts');
-    expect(isRewrittenPlaybackUrlAllowed(path ?? '', session)).toBe(true);
+    expect(isRewrittenPlaybackUrlAllowed((path ?? '').slice('/api/playback/session-id'.length), session)).toBe(true);
   });
 
   it('rejects a rewritten HLS reference on an unregistered CDN host', () => {
@@ -27,7 +27,7 @@ describe('rewritten playback URL authorization boundary', () => {
     );
     const path = playlist.split('\n').find((line) => line.includes('/https/'));
     expect(path).toBe('/api/playback/session-id/https/unregistered.example.net/segment.ts');
-    expect(isRewrittenPlaybackUrlAllowed(path ?? '', session)).toBe(false);
+    expect(isRewrittenPlaybackUrlAllowed((path ?? '').slice('/api/playback/session-id'.length), session)).toBe(false);
   });
 
   it('allows subtitle references only when their host was registered at session creation', () => {
