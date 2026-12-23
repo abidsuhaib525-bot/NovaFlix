@@ -2,7 +2,7 @@
 
 ## Status
 
-This is the implementation design and acceptance checklist. The Worker now has Durable Object-backed session creation and GET/HEAD proxy routes, composed path authorization/upstream-fetch/manifest-rewrite handling, a global eight-session registry, bounded DASH segment caching, cross-isolate fetch coordination, and parallel range assembly. Unit tests use mocked upstream responses; a separate Cloudflare `workerd` suite exercises real local SQLite-backed Durable Objects, cache persistence across forced eviction, session-cap enforcement, and idle-alarm expiry. This is not a claim of production readiness: the owner-approved hostname list is not configured, live-provider testing and deployment have not been performed, and DNS destination safety still requires owner review. Speculative prefetch remains disabled to match Rust's current zero-lookahead setting.
+This is the implementation design and acceptance checklist. The Worker now has Durable Object-backed session creation and GET/HEAD proxy routes, composed path authorization/upstream-fetch/manifest-rewrite handling, a global eight-session registry, bounded DASH segment caching, cross-isolate fetch coordination, and parallel range assembly. Unit tests use mocked upstream responses; a separate Cloudflare `workerd` suite exercises real local SQLite-backed Durable Objects, cache persistence across forced eviction, concurrent session-cap enforcement, idle-alarm expiry, HLS rewriting through the Hono route, and redirect rejection through the Worker fetch path. This is not a claim of production readiness: the owner-approved hostname list is not configured, live-provider testing and deployment have not been performed, and DNS destination safety still requires owner review. Speculative prefetch remains disabled to match Rust's current zero-lookahead setting.
 
 ## Rust contract to preserve
 
@@ -71,7 +71,7 @@ The current URL validator does not provide DNS-rebinding protection by itself. T
 5. [x] Connect DASH and HLS rewriting with relative, absolute, protocol-relative, and query-bearing reference tests.
 6. [x] Add ten-minute idle expiry and alarm behavior with missing, expired, and active-session tests.
 7. [x] Add a Cloudflare `workerd` runtime suite for real Durable Object storage, 4 MiB cache writes, forced eviction/recovery, the global session cap, and idle alarms.
-8. [ ] Add a local mock upstream service for redirect, streaming-size-limit, and realistic upstream failure tests; current upstream handler tests still use mocked fetch responses.
+8. [ ] Add a local mock upstream service for redirect, streaming-size-limit, and realistic upstream failure tests; upstream behavior is still supplied by mocked fetch responses, but the HLS rewrite and redirect checks now pass through the actual Hono route and `workerd` fetch runtime.
 9. [x] Replace the 501 playback route handlers with the Durable Object-backed implementation.
 
 Do not add an unrestricted `?url=` proxy route. Do not enable a provider merely because the proxy can technically fetch its URL. Provider availability and source authorization remain separate gates.
