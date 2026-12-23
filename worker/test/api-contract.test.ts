@@ -12,7 +12,7 @@ const env = {
   },
 };
 
-describe('API wire contract: unported playback and download routes', () => {
+describe('API wire contract: unported download routes', () => {
   it.each([
     ['GET', '/api/downloads'],
     ['POST', '/api/downloads'],
@@ -24,12 +24,41 @@ describe('API wire contract: unported playback and download routes', () => {
     ['POST', '/api/downloads/job-1/resume'],
     ['POST', '/api/downloads/job-1/cancel'],
     ['DELETE', '/api/downloads/job-1'],
-    ['POST', '/api/playback/session'],
-    ['GET', '/api/playback/session-1/https/cdn.example/manifest.m3u8'],
   ])('returns an explicit unavailable response for %s %s', async (method, path) => {
     const response = await app.request(path, { method }, env);
     expect(response.status).toBe(501);
     await expect(response.json()).resolves.toMatchObject({ kind: 'unavailable' });
+  });
+});
+
+describe('API wire contract: playback route availability', () => {
+  it('fails closed when playback storage and the owner allowlist are not configured', async () => {
+    const response = await app.request('/api/playback/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    }, env);
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('returns 404 for an unknown or expired playback session', async () => {
+    const namespace = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: async () => new Response(JSON.stringify({
+          error: 'Playback session was not found or has expired.',
+          kind: 'not_found',
+        }), { status: 404, headers: { 'content-type': 'application/json' } }),
+      }),
+    };
+    const response = await app.request(
+      '/api/playback/00000000000000000000000000000000/https/cdn.example/manifest.m3u8',
+      {},
+      { ...env, PLAYBACK_SESSIONS: namespace, PLAYBACK_ALLOWED_HOSTS: 'cdn.example' },
+    );
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'not_found' });
   });
 });
 
