@@ -6,6 +6,7 @@ import type { ResolvedPlaybackTarget } from '../src/playback-path';
 const session: PlaybackSessionRecord = {
   provider: 'moviebox',
   source_url: 'https://media.example.com/master.m3u8',
+  subtitle: null,
   target_host: 'media.example.com',
   headers: [
     ['user-agent', 'NovaFlix test'],
