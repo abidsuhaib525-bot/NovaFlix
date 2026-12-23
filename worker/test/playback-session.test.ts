@@ -69,6 +69,22 @@ describe('playback session Durable Object primitive', () => {
     expect(response.status).toBe(400);
   });
 
+  it('rejects authorization and unreviewed provider headers', async () => {
+    const fixture = makeObject();
+    for (const header of [
+      ['Authorization', 'Bearer secret'],
+      ['Proxy-Authorization', 'secret'],
+      ['X-Forwarded-For', '203.0.113.10'],
+      ['X-Unreviewed-Token', 'secret'],
+    ]) {
+      const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...sessionBody, headers: [header] }),
+      }));
+      expect(response.status).toBe(400);
+    }
+  });
+
   it('fails closed when the owner allowlist is missing', async () => {
     const fixture = makeObject('');
     const response = await fixture.object.fetch(new Request('https://do.internal/session', {
