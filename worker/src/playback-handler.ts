@@ -1,7 +1,7 @@
 import { resolvePlaybackTarget } from './playback-path';
 import { rewritePlaybackManifest } from './playback-rewrite';
 import type { PlaybackSessionRecord } from './playback-session';
-import { fetchPlaybackUpstream } from './playback-upstream';
+import { fetchPlaybackSegmentChunked, fetchPlaybackUpstream } from './playback-upstream';
 
 const MAX_BUFFERED_TEXT_BYTES = 2_000_000;
 
@@ -110,13 +110,9 @@ export async function handlePlaybackProxyRequest(
     } catch { /* cache failure must not prevent an otherwise authorized media fetch */ }
   }
 
-  const upstream = await fetchPlaybackUpstream(
-    session,
-    target,
-    method,
-    range,
-    fetcher,
-  );
+  const upstream = isDashSegment && method === 'GET' && range === undefined
+    ? await fetchPlaybackSegmentChunked(session, target, fetcher)
+    : await fetchPlaybackUpstream(session, target, method, range, fetcher);
   if (!upstream.ok) return jsonError(upstream.status, upstream.status === 400 ? 'bad_request' : 'upstream', upstream.error);
 
   if (!upstream.response.ok) {
