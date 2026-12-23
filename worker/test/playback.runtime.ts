@@ -108,19 +108,13 @@ describe('Cloudflare workerd playback runtime', () => {
     expect(restored[restored.length - 1]).toBe(0x5a);
   });
 
-  it('enforces the eight-session cap across real Durable Object instances', async () => {
-    const created: Array<{ sessionId: string; stub: DurableObjectStub }> = [];
-    for (let index = 0; index < 9; index++) {
-      const session = await createSession();
-      created.push(session);
-      await new Promise((resolve) => setTimeout(resolve, 3));
-    }
-
-    const oldest = await created[0]!.stub.fetch('https://session.internal/session');
-    expect(oldest.status).toBe(404);
-
-    const newest = await created[8]!.stub.fetch('https://session.internal/session');
-    expect(newest.status).toBe(200);
+  it('enforces the eight-session cap under concurrent creation across real Durable Objects', async () => {
+    const created = await Promise.all(Array.from({ length: 9 }, () => createSession()));
+    const sessionReads = await Promise.all(created.map(({ stub }) =>
+      stub.fetch('https://session.internal/session'),
+    ));
+    expect(sessionReads.filter((response) => response.status === 200)).toHaveLength(8);
+    expect(sessionReads.filter((response) => response.status === 404)).toHaveLength(1);
   });
 
   it('rewrites an HLS manifest through the real Worker route and workerd fetch runtime', async () => {
