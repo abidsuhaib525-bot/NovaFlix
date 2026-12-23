@@ -172,8 +172,11 @@ describe('playback session Durable Object primitive', () => {
 
   it('enforces the subtitle limit after merging legacy and list fields', async () => {
     const fixture = makeObject('media.example.com, captions.example.net');
-    const subtitles = Array.from({ length: 16 }, (_, index) =>
-      `https://captions.example.net/track-${index}.vtt`);
+    const subtitles = Array.from({ length: 16 }, (_, index) => ({
+      url: `https://captions.example.net/track-${index}.vtt`,
+      lang: 'en',
+      label: `Track ${index}`,
+    }));
     const response = await fixture.object.fetch(new Request('https://do.internal/session', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
