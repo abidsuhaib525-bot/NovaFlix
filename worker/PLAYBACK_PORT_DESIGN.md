@@ -55,7 +55,7 @@ A Durable Object is not a reason to accept arbitrary URLs. It is only the per-se
 - Never forward provider auth headers to a different host. Only the target host receives the full approved header set; subtitle hosts receive a minimal safe header set.
 - Restrict request headers to a reviewed allowlist. Reject CR/LF, invalid names, oversized values, hop-by-hop headers, cookies, and browser-controlled forwarding headers.
 - Validate range syntax and length. Support only one byte range. Preserve valid 200/206/416 semantics and content-range headers.
-- Bound manifest bodies (4 MiB maximum, matching the Rust implementation), subtitle bodies, segment buffers, and upstream timeouts. Avoid unbounded `arrayBuffer()` calls on unknown-size responses.
+- Bound playback session JSON bodies (256 KiB), manifest bodies (2 MiB in the current Worker, stricter than Rust's 4 MiB), subtitle bodies (2 MiB), and upstream timeouts. Ordinary media bodies are streamed rather than buffered. Avoid unbounded `arrayBuffer()` calls on unknown-size responses.
 - Rewrite HLS and DASH references through the session proxy. Resolve relative and protocol-relative references against the current manifest URL, then validate each resulting host before emitting it.
 - Keep response caching private/no-store. Never cache user-specific signed media URLs in shared caches.
 - Return generic upstream errors. Do not return upstream response bodies, credentials, or signed URLs in error messages.
@@ -79,13 +79,13 @@ Do not add an unrestricted `?url=` proxy route. Do not enable a provider merely 
 
 Generic playback is not complete until all of the following are true:
 
-- The Rust request and response contract is represented in Worker tests.
-- Session state survives Durable Object instance eviction and expires correctly.
-- Source and subtitle host checks are enforced at creation and on every proxied reference.
-- Redirects cannot escape the allowlist.
-- No provider auth header crosses host boundaries.
-- HLS and DASH fixtures demonstrate correct rewriting and relative URL resolution.
-- Range, HEAD, error, size-limit, and timeout behavior are tested.
+- [x] The Rust request and response contract is represented in Worker tests, including provider aliases, subtitle-track objects, and a browser-facing response that omits provider auth headers.
+- [ ] Session state survives real Durable Object instance eviction and expires correctly; unit tests currently cover persisted storage behavior and alarm expiry using a mock Durable Object state.
+- [x] Source and subtitle host checks are enforced at creation and on every proxied reference.
+- [x] Upstream redirects are rejected, so they cannot escape the allowlist.
+- [x] No provider auth header crosses host boundaries; subtitle requests receive only User-Agent and Referer.
+- [x] HLS and DASH fixtures demonstrate rewriting and relative URL resolution, including route-level mocked-upstream tests.
+- [x] Range, HEAD, error, size-limit, and timeout behavior are covered by helper and route tests.
 - Tests run in CI and pass.
 - [ ] The owner supplies and reviews the exact approved hostname list, including DNS destination safety, and configures the Durable Object binding/secret.
 - [ ] Add a global session cap equivalent to the Rust eight-session soft limit, if required by the owner.
