@@ -12,12 +12,19 @@ const BLOCKED_HEADERS = new Set([
   'cf-connecting-ip', 'x-forwarded-for', 'x-real-ip',
 ]);
 
+export interface PlaybackSubtitleRecord {
+  url: string;
+  lang: string;
+  label: string;
+}
+
 export interface PlaybackSessionRecord {
   provider: string;
   source_url: string;
   target_host: string;
   headers: Array<[string, string]>;
   subtitle_urls: string[];
+  subtitles: PlaybackSubtitleRecord[];
   source_label: string;
   max_height: number | null;
   created_at: number;
@@ -73,11 +80,17 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
   const rawSubtitles = value.subtitles === undefined ? [] : value.subtitles;
   if (!Array.isArray(rawSubtitles) || rawSubtitles.length > 16) return null;
   const subtitleUrls: string[] = [];
+  const subtitles: PlaybackSubtitleRecord[] = [];
   for (const item of rawSubtitles) {
-    if (typeof item !== 'string') return null;
-    const subtitle = validatePlaybackSource(item, allowedHosts.join(','));
+    if (!isRecord(item) || typeof item.url !== 'string') return null;
+    const subtitle = validatePlaybackSource(item.url, allowedHosts.join(','));
     if (!subtitle) return null;
-    subtitleUrls.push(subtitle);
+    const lang = item.lang === undefined ? '' : item.lang;
+    const label = item.label === undefined ? '' : item.label;
+    if (typeof lang !== 'string' || lang.length > 32 ||
+        typeof label !== 'string' || label.length > 120) return null;
+    if (!subtitleUrls.includes(subtitle)) subtitleUrls.push(subtitle);
+    subtitles.push({ url: subtitle, lang, label });
   }
   if (value.subtitle !== undefined && value.subtitle !== null) {
     if (typeof value.subtitle !== 'string') return null;
@@ -100,6 +113,7 @@ function parseSessionInput(value: unknown, allowedHosts: string[], now: number):
     target_host: sourceUrl.hostname.toLowerCase().replace(/\.$/, ''),
     headers,
     subtitle_urls: subtitleUrls,
+    subtitles,
     source_label: typeof value.source_label === 'string' ? value.source_label : 'Direct',
     max_height: typeof value.max_height === 'number' ? value.max_height : null,
     created_at: now,
