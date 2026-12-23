@@ -77,6 +77,7 @@ export async function handlePlaybackProxyRequest(
   pathAndQuery: string,
   range: string | undefined,
   session: PlaybackSessionRecord,
+  proxyBase: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
   if (method !== 'GET' && method !== 'HEAD') {
@@ -131,7 +132,7 @@ export async function handlePlaybackProxyRequest(
       const rewritten = rewritePlaybackManifest(
         body,
         target.url,
-        '',
+        proxyBase,
         session,
       );
       if (!rewritten) return jsonError(502, 'upstream', 'Manifest format could not be identified.');
