@@ -357,6 +357,37 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('matches Rust handling of future-dated history when progress moves backwards', async () => {
+    const values = new Map<string, string>();
+    const env = { NOVAFLIX_KV: {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+      delete: async (key: string) => { values.delete(key); },
+    } };
+    const futureTimestamp = Math.floor(Date.now() / 1000) + 120;
+    const seeded = await request('/api/history', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'dramachi', subject_id: 'future-series', season: 1, episode: 2,
+        timestamp: futureTimestamp, progress_seconds: 420, duration_seconds: 900,
+      }),
+    }, env);
+    expect(seeded.status).toBe(200);
+
+    const progress = await request('/api/history/progress', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'dramachi', subject_id: 'future-series', season: 1, episode: 2,
+        position: 120, duration: 900,
+      }),
+    }, env);
+    expect(progress.status).toBe(200);
+    const rows = JSON.parse(values.get('history:v1') ?? '[]') as Array<Record<string, unknown>>;
+    expect(rows[0]).toMatchObject({ progress_seconds: 420, timestamp: futureTimestamp });
+  });
+
   it('caps history at the 100 most recent titles', async () => {
     const values = new Map<string, string>();
     const env = { NOVAFLIX_KV: {
