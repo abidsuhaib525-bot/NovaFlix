@@ -330,6 +330,53 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('preserves cover art and rejects rapid backwards progress updates', async () => {
+    const values = new Map<string, string>();
+    const env = { NOVAFLIX_KV: {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+      delete: async (key: string) => { values.delete(key); },
+    } };
+    const send = (position: number, cover_url?: string) => request('/api/history/progress', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'dramachi', subject_id: 'series-1', season: 1, episode: 4,
+        position, duration: 900, ...(cover_url ? { cover_url } : {}),
+      }),
+    }, env);
+    expect((await send(420, 'https://images.example/cover.jpg')).status).toBe(200);
+    expect((await send(120)).status).toBe(200);
+    const rows = JSON.parse(values.get('history:v1') ?? '[]') as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      progress_seconds: 420,
+      cover_url: 'https://images.example/cover.jpg',
+      season: 1,
+      episode: 4,
+    });
+  });
+
+  it('caps history at the 100 most recent titles', async () => {
+    const values = new Map<string, string>();
+    const env = { NOVAFLIX_KV: {
+      get: async (key: string) => values.get(key) ?? null,
+      put: async (key: string, value: string | ArrayBuffer) => { values.set(key, String(value)); },
+      delete: async (key: string) => { values.delete(key); },
+    } };
+    for (let i = 0; i < 105; i++) {
+      await request('/api/history', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: 'dramachi', subject_id: `title-${i}`, timestamp: i + 1 }),
+      }, env);
+    }
+    const rows = JSON.parse(values.get('history:v1') ?? '[]') as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(100);
+    expect(rows[0]?.subject_id).toBe('title-104');
+    expect(rows.at(-1)?.subject_id).toBe('title-5');
+  });
+
   it('returns 400 for malformed progress JSON instead of a storage error', async () => {
     const response = await request('/api/history/progress', {
       method: 'POST',
@@ -460,7 +507,7 @@ describe('NovaFlix Worker API', () => {
     }, { NOVAFLIX_DB: db });
     expect(favorite.status).toBe(200);
     await expect(favorite.json()).resolves.toEqual({ favorite: true });
-    expect(statements).toHaveLength(1);
+    expect(statements).toHaveLength(3);
   });
 
   it('rejects invalid history and favourite identities before persistence', async () => {
