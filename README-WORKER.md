@@ -4,8 +4,11 @@ A parallel Hono + TypeScript backend is being introduced under `worker/`.
 The existing Rust/Axum backend remains intact for rollback and feature
 comparison. The Worker currently supports health diagnostics, D1-backed history
 and favourites, history progress, settings persistence, provider capability
-listing and enable/disable controls. Provider scraping, playback proxying, and
-media downloads still require dedicated ports.
+listing and enable/disable controls, TV playlist/channel management and the
+allowlisted TV HLS proxy, plus generic HLS/DASH playback sessions backed by
+Durable Objects. Generic playback is implemented but remains fail-closed until
+the owner configures and reviews the exact `PLAYBACK_ALLOWED_HOSTS` list.
+Unported provider adapters and media downloads still require dedicated ports.
 
 ## Run locally
 
