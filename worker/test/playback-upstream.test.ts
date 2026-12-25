@@ -102,6 +102,27 @@ describe('playback upstream request policy', () => {
     });
   });
 
+
+  it('converts an elapsed upstream timeout signal into a generic gateway error', async () => {
+    const timeoutSignal = AbortSignal.abort(new DOMException('internal timeout detail', 'TimeoutError'));
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeoutSignal);
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBe(timeoutSignal);
+      throw timeoutSignal.reason;
+    });
+    try {
+      const result = await fetchPlaybackUpstream(session, media, 'GET', undefined, fetcher);
+      expect(result).toEqual({
+        ok: false,
+        status: 502,
+        error: 'Upstream request failed or timed out.',
+      });
+      expect(fetcher).toHaveBeenCalledOnce();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('rejects invalid ranges before making an upstream request', async () => {
     const fetcher = vi.fn(async () => new Response('unexpected'));
     const result = await fetchPlaybackUpstream(session, media, 'GET', 'bytes=0-1,5-9', fetcher);
