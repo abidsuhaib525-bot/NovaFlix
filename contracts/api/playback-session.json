@@ -1,0 +1,28 @@
+{
+  "request": {
+    "provider": "moviebox",
+    "url": "https://media.example.com/master/index.m3u8?sig=abc",
+    "headers": [],
+    "subtitle": "https://captions.example.net/en.vtt",
+    "subtitles": [
+      {
+        "url": "https://captions.example.net/en.vtt",
+        "lang": "en",
+        "label": "English"
+      }
+    ],
+    "source_label": "Direct",
+    "max_height": 480
+  },
+  "response": {
+    "status": 201,
+    "source": {
+      "provider": "moviebox",
+      "url": "https://media.example.com/master/index.m3u8?sig=abc",
+      "headers": [],
+      "subtitle": "https://captions.example.net/en.vtt",
+      "source_label": "Direct",
+      "max_height": 480
+    }
+  }
+}
