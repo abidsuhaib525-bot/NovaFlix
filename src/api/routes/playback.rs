@@ -208,6 +208,32 @@ mod tests {
     }
 
     #[test]
+    fn playback_session_request_matches_the_shared_api_contract_fixture() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../contracts/api/playback-session.json"
+        ))
+        .expect("valid shared playback contract fixture");
+        let request: CreateSessionRequest =
+            serde_json::from_value(fixture["request"].clone()).expect("valid playback request");
+        assert_eq!(request.subtitles.len(), 1);
+
+        let source = PlaybackSource {
+            provider: request.provider,
+            url: request.url,
+            headers: request.headers,
+            subtitle: request.subtitle,
+            source_label: request
+                .source_label
+                .unwrap_or_else(|| request.provider.label().to_string()),
+            max_height: request.max_height.filter(|&height| height > 0),
+        };
+        assert_eq!(
+            serde_json::to_value(source).expect("serializable playback source"),
+            fixture["response"]["source"]
+        );
+    }
+
+    #[test]
     fn manifest_url_preserves_the_upstream_path() {
         let session = session_for("https://sacdn.example.com/dash/123/index.mpd");
         let url = proxied_manifest_url(&session, "https://sacdn.example.com/dash/123/index.mpd");
