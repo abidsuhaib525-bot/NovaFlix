@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 import { PlaybackSessionDurableObject, PlaybackSessionRegistryDurableObject } from '../src/playback-session';
+import playbackContract from '../../contracts/api/playback-session.json';
 
 function makePlaybackNamespace(allowedHosts = 'media.example.com,captions.example.net') {
   const objects = new Map<string, PlaybackSessionDurableObject>();
@@ -111,6 +112,26 @@ describe('generic playback routes', () => {
       source_label: 'Direct',
     });
     expect(JSON.stringify(body)).not.toContain('private-token');
+  });
+
+
+  it('matches the shared Rust/frontend playback session contract fixture', async () => {
+    const response = await app.request('/api/playback/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(playbackContract.request),
+    }, env());
+    expect(response.status).toBe(playbackContract.response.status);
+    const body = await response.json() as {
+      session_id: string;
+      manifest_url: string;
+      proxy_base: string;
+      source: Record<string, unknown>;
+    };
+    expect(body.session_id).toMatch(/^[a-f0-9]{32}$/);
+    expect(body.manifest_url).toContain('/master/index.m3u8?sig=abc');
+    expect(body.proxy_base).toContain('/api/playback/' + body.session_id);
+    expect(body.source).toEqual(playbackContract.response.source);
   });
 
   it('fails closed when the playback host allowlist or Durable Object binding is unavailable', async () => {
