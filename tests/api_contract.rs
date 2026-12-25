@@ -262,7 +262,10 @@ async fn empty_search_suggestions_match_the_shared_contract_fixture() {
         .as_str()
         .expect("fixture request path");
     let (status, body) = call(app(), &Method::GET, path.trim_start_matches("/api"), "").await;
-    assert_eq!(status, fixture["response"]["status"].as_u64().unwrap() as u16);
+    assert_eq!(
+        status,
+        fixture["response"]["status"].as_u64().unwrap() as u16
+    );
     let actual: serde_json::Value = serde_json::from_str(&body).expect("JSON response");
     assert_eq!(actual, fixture["response"]["body"]);
 }
