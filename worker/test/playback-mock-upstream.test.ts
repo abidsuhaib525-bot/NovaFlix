@@ -1,8 +1,12 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import app from '../src/index';
 import { handlePlaybackProxyRequest } from '../src/playback-handler';
+import { PlaybackSessionDurableObject, PlaybackSessionRegistryDurableObject } from '../src/playback-session';
 import type { PlaybackSessionRecord } from '../src/playback-session';
+
+const realFetch = globalThis.fetch.bind(globalThis);
 
 const session: PlaybackSessionRecord = {
   provider: 'moviebox',
@@ -132,4 +136,100 @@ describe('playback proxy against a local HTTP mock upstream', () => {
     expect(response.status).toBe(502);
     await expect(response.json()).resolves.toMatchObject({ kind: 'upstream' });
   });
+
+  function makeRouteBindings() {
+    const objects = new Map<string, PlaybackSessionDurableObject>();
+    const sessions = {
+      idFromName: (name: string) => name,
+      get: (id: string) => {
+        let object = objects.get(id);
+        if (!object) {
+          const values = new Map<string, unknown>();
+          const storage = {
+            get: async <T>(key: string) => values.get(key) as T | undefined,
+            put: async <T>(key: string, value: T) => { values.set(key, value); },
+            delete: async (key: string) => values.delete(key),
+            setAlarm: async (_when: number | Date) => undefined,
+            deleteAlarm: async () => undefined,
+          };
+          const state = {
+            storage: {
+              ...storage,
+              transaction: async <T>(closure: (transaction: typeof storage) => Promise<T>) => closure(storage),
+            },
+          };
+          object = new PlaybackSessionDurableObject(state as never, {
+            PLAYBACK_ALLOWED_HOSTS: 'media.example.com',
+          });
+          objects.set(id, object);
+        }
+        return {
+          fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+            object!.fetch(input instanceof Request ? input : new Request(input, init)),
+        };
+      },
+    };
+    const values = new Map<string, unknown>();
+    const storage = {
+      get: async <T>(key: string) => values.get(key) as T | undefined,
+      put: async <T>(key: string, value: T) => { values.set(key, value); },
+      delete: async (key: string) => values.delete(key),
+      setAlarm: async (_when: number | Date) => undefined,
+      deleteAlarm: async () => undefined,
+    };
+    const registry = new PlaybackSessionRegistryDurableObject({
+      storage: {
+        ...storage,
+        transaction: async <T>(closure: (transaction: typeof storage) => Promise<T>) => closure(storage),
+      },
+    } as never, { PLAYBACK_SESSIONS: sessions });
+    return {
+      APP_ENV: 'development',
+      ACCESS_AUTH_DISABLED: 'true',
+      PLAYBACK_ALLOWED_HOSTS: 'media.example.com',
+      PLAYBACK_SESSIONS: sessions,
+      PLAYBACK_SESSION_REGISTRY: {
+        idFromName: (name: string) => name,
+        get: (_id: string) => ({
+          fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+            registry.fetch(input instanceof Request ? input : new Request(input, init)),
+        }),
+      },
+    };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('exercises redirect rejection through the Hono route and local HTTP upstream', async () => {
+    const bindings = makeRouteBindings();
+    const create = await app.request('/api/playback/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'moviebox',
+        url: 'https://media.example.com/redirect.m3u8',
+        headers: [],
+        subtitle: null,
+        subtitles: [],
+        source_label: 'Local mock',
+        max_height: null,
+      }),
+    }, bindings);
+    expect(create.status).toBe(201);
+    const created = await create.json() as { manifest_url: string };
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const requested = new URL(String(input));
+      calls.push(requested.pathname);
+      return realFetch(new URL(requested.pathname + requested.search, origin), init);
+    });
+
+    const manifest = new URL(created.manifest_url);
+    const response = await app.request(manifest.pathname + manifest.search, {}, bindings);
+
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toMatchObject({ kind: 'upstream' });
+    expect(calls).toEqual(['/redirect.m3u8']);
+  });
+
 });
