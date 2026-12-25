@@ -209,10 +209,9 @@ mod tests {
 
     #[test]
     fn playback_session_request_matches_the_shared_api_contract_fixture() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../contracts/api/playback-session.json"
-        ))
-        .expect("valid shared playback contract fixture");
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../contracts/api/playback-session.json"))
+                .expect("valid shared playback contract fixture");
         let request: CreateSessionRequest =
             serde_json::from_value(fixture["request"].clone()).expect("valid playback request");
         assert_eq!(request.subtitles.len(), 1);
