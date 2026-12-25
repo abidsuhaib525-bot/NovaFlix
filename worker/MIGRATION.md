@@ -127,9 +127,12 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       with the external media-job service and R2-backed result delivery.
 - [ ] Implement pause/resume/cancel semantics in the media-job service.
 - [x] Add Worker route tests for D1 history upserts/favourite toggles and invalid library payloads.
-- [ ] Add contract tests against the existing Rust API fixtures and frontend
-      types; do not treat the current scaffold tests as feature-parity tests.
-- [x] Run Worker TypeScript checks and tests plus frontend typecheck/build/tests in GitHub Actions CI.
+- [ ] Expand cross-runtime contract tests across the Rust API and frontend
+      types. Shared fixtures now cover empty search suggestions and playback
+      session request/response shapes, with Rust and Worker tests consuming the
+      playback fixture; broader endpoint coverage and direct frontend type
+      assertions remain.
+- [x] Run Worker TypeScript checks and tests plus frontend typecheck/build/tests in GitHub Actions CI. The Rust CI workflow is also enabled on this migration branch so the shared Rust/Worker playback fixture is compiled and tested here.
 - [x] Add a separate Cloudflare `workerd` runtime suite that exercises real
       SQLite-backed Durable Objects, 4 MiB segment-cache persistence across
       eviction, the eight-session cap, and idle-alarm expiry.
