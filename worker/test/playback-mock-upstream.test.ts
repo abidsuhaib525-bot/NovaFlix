@@ -28,9 +28,9 @@ describe('playback proxy against a local HTTP mock upstream', () => {
         return;
       case '/oversized.m3u8':
         response.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' });
-        response.write(Buffer.alloc(700_000, 0x61));
-        response.write(Buffer.alloc(700_000, 0x62));
-        response.end(Buffer.alloc(700_000, 0x63));
+        response.write(new Uint8Array(700_000).fill(0x61));
+        response.write(new Uint8Array(700_000).fill(0x62));
+        response.end(new Uint8Array(700_000).fill(0x63));
         return;
       case '/unavailable.mp4':
         response.writeHead(503, { 'content-type': 'text/plain' });
@@ -38,8 +38,8 @@ describe('playback proxy against a local HTTP mock upstream', () => {
         return;
       case '/stream.mp4':
         response.writeHead(200, { 'content-type': 'video/mp4' });
-        response.write(Buffer.from([0, 1, 2, 3]));
-        response.end(Buffer.from([4, 5, 6, 7]));
+        response.write(new Uint8Array([0, 1, 2, 3]));
+        response.end(new Uint8Array([4, 5, 6, 7]));
         return;
       case '/disconnect.mp4':
         request.socket.destroy();
