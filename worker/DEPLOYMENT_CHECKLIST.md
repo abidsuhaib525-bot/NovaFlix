@@ -73,5 +73,6 @@ The deployment command above is intentionally documented but has not been run. R
 - Confirm unauthenticated API requests return 401 and an authenticated non-allowlisted email returns 403.
 - Confirm the owner can read and update settings.
 - Confirm TV playlists fetch only from exact allowlisted hosts and HLS references remain on the Worker proxy.
-- Confirm DASH, generic movie/series playback sessions, and downloads remain unavailable until their respective migrations are complete.
+- Generic HLS/DASH playback session and proxy routes are implemented, but session creation must remain unavailable until the owner supplies and reviews the exact `PLAYBACK_ALLOWED_HOSTS` values and verifies DNS destinations. Do not use wildcard hosts or enable providers solely because the proxy can fetch them.
+- Downloads and provider adapters that are still marked unported must remain unavailable; do not confuse generic playback proxy completion with provider resolver or download parity.
 - Keep the Rust/Docker deployment available as rollback until API parity and real integration checks are signed off.
