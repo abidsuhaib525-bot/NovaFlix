@@ -86,7 +86,7 @@ Generic playback is not complete until all of the following are true:
 - [x] Upstream redirects are rejected, so they cannot escape the allowlist.
 - [x] No provider auth header crosses host boundaries; subtitle requests receive only User-Agent and Referer.
 - [x] HLS and DASH fixtures demonstrate rewriting and relative URL resolution, including route-level mocked-upstream tests.
-- [x] Range, HEAD, generic upstream error, bounded-size, and rejected-fetch behavior are covered by helper and route tests. The local HTTP suite additionally covers real chunked responses and connection interruption; a wall-clock timeout test remains a separate follow-up because the production timeout is fixed at 20 seconds.
+- [x] Range, HEAD, generic upstream error, bounded-size, rejected-fetch, and timeout-abort behavior are covered by helper and route tests. The timeout test injects an already-aborted signal to verify deterministic error handling without waiting 20 seconds; the local HTTP suite additionally covers real chunked responses and connection interruption.
 - Tests run in CI and pass.
 - [ ] The owner supplies and reviews the exact approved hostname list, including DNS destination safety, and configures the Durable Object binding/secret.
 - [x] Add a global session cap equivalent to the Rust eight-session soft limit, using a singleton registry Durable Object.
