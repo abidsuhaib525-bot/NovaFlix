@@ -307,11 +307,13 @@ export function parseFourKHdHubReleases(html: string, base: URL, season: number,
     if (!filename || /\.zip$/i.test(filename) || /complete season|season pack/i.test(filename)) continue;
     const ep = parseEpisode(filename);
     if (season > 0 && (ep?.season !== season || ep?.episode !== episode)) continue;
-    const mirrors = (block.match(/<a\b[^>]*>/gi) ?? []).flatMap(tag => {
-      const href = attr(tag,'href');
+    const mirrors = (block.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? []).flatMap(anchor => {
+      const opening = anchor.match(/^<a\b[^>]*>/i)?.[0] ?? '';
+      const href = attr(opening,'href');
       const url = href ? safeMirror(href,base) : null;
       if (!url) return [];
-      const label = textContent(attr(tag,'title') ?? attr(tag,'aria-label') ?? attr(tag,'href') ?? 'Source') || 'Source';
+      const visible = textContent(anchor.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, ''));
+      const label = visible || attr(opening,'title') || attr(opening,'aria-label') || 'Source';
       const resolver = /hubcloud\.|hubdrive\.|greenmotors\.|greenmountmotors\./i.test(url);
       return [{label:label.slice(0,120),resolver_url:url,headers:[] as [string,string][],direct_file:!resolver}];
     });
