@@ -159,6 +159,27 @@ function classText(html: string, className: string): string | null {
   return value || null;
 }
 
+function classBlocks(html: string, className: string): string[] {
+  const escaped = className.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\function metadata(html: string, label: string): string | null {');
+  const opening = new RegExp(`<([a-z][\\\\w:-]*)\\\\b(?=[^>]*\\\\bclass=["'][^"']*\\\\b${escaped}\\\\b)[^>]*>`, 'gi');
+  const blocks: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = opening.exec(html)) !== null) {
+    const tag = match[1];
+    const token = new RegExp(`<\\\\/?${tag}\\\\b[^>]*>`, 'gi');
+    token.lastIndex = opening.lastIndex;
+    let depth = 1, end = html.length, part: RegExpExecArray | null;
+    while ((part = token.exec(html)) !== null) {
+      if (part[0].startsWith('</')) depth--;
+      else if (!part[0].endsWith('/>')) depth++;
+      if (depth === 0) { end = token.lastIndex; break; }
+    }
+    blocks.push(html.slice(match.index, end));
+    opening.lastIndex = end;
+  }
+  return blocks;
+}
+
 function metadata(html: string, label: string): string | null {
   const blocks = html.match(/<[^>]*class=["'][^"']*\bmetadata-item\b[^"']*["'][^>]*>[\s\S]*?<\/[^>]+>/gi) ?? [];
   for (const block of blocks) {
@@ -221,7 +242,7 @@ function codec(value: string): string | null {
 
 function language(value: string): string | null {
   const names = ['Hindi','English','Tamil','Telugu','Kannada','Malayalam','Bengali','Marathi','Punjabi','Gujarati','Urdu','Japanese','Korean','Chinese','Spanish','French','German','Italian','Portuguese','Russian','Arabic','Turkish'];
-  const found = names.filter(name => new RegExp(`\\\\b${name}\\\\b`, 'i').test(value));
+  const found = names.filter(name => new RegExp(`\\b${name}\\b`, 'i').test(value));
   return found.length ? [...new Set(found)].join(', ') :
     /multi[- ]audio/i.test(value) ? 'Multi Audio' : /dual[- ]audio/i.test(value) ? 'Dual Audio' : null;
 }
@@ -280,7 +301,7 @@ export function parseFourKHdHubDetails(id: string, html: string, base: URL): Med
 
 export function parseFourKHdHubReleases(html: string, base: URL, season: number, episode: number): Release[] {
   const selector = season > 0 ? 'episode-download-item' : 'download-item';
-  const blocks = html.match(new RegExp(`<[^>]*class=["'][^"']*\\b${selector}\\b[^"']*["'][^>]*>[\s\S]*?<\\/[^>]+>`, 'gi')) ?? [];
+  const blocks = classBlocks(html, selector);
   const grouped = new Map<string, Release>();
   for (const block of blocks) {
     const filename = classText(block, season > 0 ? 'episode-file-title' : 'file-title') ?? '';
