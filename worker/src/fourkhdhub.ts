@@ -30,12 +30,19 @@ function safeBaseUrl(raw?: string): URL {
   return url;
 }
 
+function decodeHtmlCodePoint(raw: string, radix = 10): string {
+  const point = radix === 16 ? Number.parseInt(raw, 16) : Number(raw);
+  if (!Number.isInteger(point) || point < 0 || point > 0x10ffff ||
+      (point >= 0xd800 && point <= 0xdfff)) return '\uFFFD';
+  return String.fromCodePoint(point);
+}
+
 function decodeHtml(value: string): string {
   return value
     .replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([\da-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)));
+    .replace(/&#(\d+);/g, (_, n: string) => decodeHtmlCodePoint(n))
+    .replace(/&#x([\da-f]+);/gi, (_, n: string) => decodeHtmlCodePoint(n, 16));
 }
 
 function textContent(html: string): string {
