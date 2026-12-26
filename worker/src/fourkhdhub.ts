@@ -97,14 +97,26 @@ function parseCards(base: URL, html: string): CatalogItem[] {
   return results;
 }
 
-export async function searchFourKHdHub(query: string, configuredBase?: string): Promise<CatalogItem[]> {
-  const base = safeBaseUrl(configuredBase);
-  const url = new URL(base);
-  url.searchParams.set('s', query);
+
+interface Episode { season: number; number: number; title: string | null; overview: string | null }
+interface Season { number: number; episodes: Episode[] }
+interface MediaDetails {
+  id: { provider: 'fourkhdhub'; value: string }; title: string; media_type: 'movie' | 'series';
+  year: string | null; description: string | null; tagline: string | null; imdb_rating: string | null;
+  director: string | null; stars: string | null; prints: string | null; audios: string | null;
+  poster_url: string | null; duration: string | null; genres: string[]; seasons: Season[]; dubs: [];
+}
+interface Release {
+  provider: 'fourkhdhub'; filename: string; quality: string | null; codec: string | null;
+  language: string | null; size_bytes: number | null; season: number | null; episode: number | null;
+  mirrors: { label: string; resolver_url: string; headers: [string, string][]; direct_file: boolean }[];
+  resource_id: null;
+}
+
+async function fetchHtml(url: URL): Promise<string> {
   const response = await fetch(url, {
     headers: { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0 NovaFlix/1.0' },
-    redirect: 'manual',
-    signal: AbortSignal.timeout(10_000),
+    redirect: 'manual', signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok || response.status >= 300) {
     try { await response.body?.cancel(); } catch { /* best-effort cleanup */ }
@@ -115,7 +127,7 @@ export async function searchFourKHdHub(query: string, configuredBase?: string): 
     try { await response.body?.cancel(); } catch { /* best-effort cleanup */ }
     throw new Error('upstream response exceeded size limit');
   }
-  if (!response.body) return [];
+  if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -137,5 +149,171 @@ export async function searchFourKHdHub(query: string, configuredBase?: string): 
   const bytes = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  return parseCards(base, new TextDecoder().decode(bytes));
+  return new TextDecoder().decode(bytes);
+}
+
+function classText(html: string, className: string): string | null {
+  const escaped = className.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = html.match(new RegExp(`<[^>]*class=["'][^"']*\\b${escaped}\\b[^"']*["'][^>]*>([\\s\\S]*?)<\\/[^>]+>`, 'i'));
+  const value = match ? textContent(match[1]) : '';
+  return value || null;
+}
+
+function metadata(html: string, label: string): string | null {
+  const blocks = html.match(/<[^>]*class=["'][^"']*\\bmetadata-item\\b[^"']*["'][^>]*>[\\s\\S]*?<\\/[^>]+>/gi) ?? [];
+  for (const block of blocks) {
+    if (classText(block, 'metadata-label') === label) return classText(block, 'metadata-value');
+  }
+  return null;
+}
+
+function safePageUrl(base: URL, id: string): URL {
+  if (!id.startsWith('/') || id.startsWith('//') || id.length > 512 || /[\\r\\n]/.test(id)) {
+    throw new Error('invalid 4KHDHub media identifier');
+  }
+  const url = new URL(id, base);
+  if (url.origin !== base.origin || url.search || url.hash) throw new Error('invalid 4KHDHub media identifier');
+  return url;
+}
+
+function firstYear(value: string | null): string | null {
+  return value?.match(/(?:^|\\D)((?:19|20)\\d{2})(?:\\D|$)/)?.[1] ?? null;
+}
+
+function parseEpisode(value: string): { season: number; episode: number } | null {
+  const match = value.match(/\\bS(\\d{1,3})E(\\d{1,4})\\b/i);
+  if (!match) return null;
+  const season = Number(match[1]), episode = Number(match[2]);
+  return season > 0 && episode > 0 ? { season, episode } : null;
+}
+
+function safeMirror(value: string, base: URL): string | null {
+  try {
+    const url = new URL(value, base);
+    const host = url.hostname.toLowerCase().replace(/\\.$/, '');
+    const ipLiteral = host.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host);
+    if (url.protocol !== 'https:' || !host || ipLiteral || url.username || url.password ||
+        (url.port && url.port !== '443') || host === 'localhost' || host.endsWith('.localhost') ||
+        host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.home.arpa') ||
+        host.endsWith('.test') || host.endsWith('.invalid') || host.endsWith('.example') ||
+        /logout/i.test(url.pathname)) return null;
+    return url.toString();
+  } catch { return null; }
+}
+
+function quality(value: string): string | null {
+  const upper = value.toUpperCase();
+  if (/\\b(?:2160P|4K|UHD)\\b/.test(upper)) return '2160p';
+  if (/\\b(?:1080P|FHD)\\b/.test(upper)) return '1080p';
+  if (/\\b720P\\b/.test(upper)) return '720p';
+  if (/\\b480P\\b/.test(upper)) return '480p';
+  return null;
+}
+
+function codec(value: string): string | null {
+  const upper = value.toUpperCase();
+  if (/\\bAV1\\b/.test(upper)) return 'AV1';
+  if (/H\\.?265|X265|HEVC/.test(upper)) return 'H.265';
+  if (/H\\.?264|X264|AVC/.test(upper)) return 'H.264';
+  if (/\\bREMUX\\b/.test(upper)) return 'REMUX';
+  return null;
+}
+
+function language(value: string): string | null {
+  const names = ['Hindi','English','Tamil','Telugu','Kannada','Malayalam','Bengali','Marathi','Punjabi','Gujarati','Urdu','Japanese','Korean','Chinese','Spanish','French','German','Italian','Portuguese','Russian','Arabic','Turkish'];
+  const found = names.filter(name => new RegExp(`\\\\b${name}\\\\b`, 'i').test(value));
+  return found.length ? [...new Set(found)].join(', ') :
+    /multi[- ]audio/i.test(value) ? 'Multi Audio' : /dual[- ]audio/i.test(value) ? 'Dual Audio' : null;
+}
+
+function sizeBytes(value: string): number | null {
+  const match = value.match(/(\\d+(?:\\.\\d+)?)\\s*(GB|MB|KB|TB)\\b/i);
+  if (!match) return null;
+  const units: Record<string, number> = { KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
+  const bytes = Number(match[1]) * units[match[2].toUpperCase()];
+  return Number.isSafeInteger(Math.round(bytes)) ? Math.round(bytes) : null;
+}
+
+export async function fetchFourKHdHubPage(id: string, configuredBase?: string): Promise<{ base: URL; html: string }> {
+  const base = safeBaseUrl(configuredBase);
+  const html = await fetchHtml(safePageUrl(base, id));
+  return { base, html };
+}
+
+export function parseFourKHdHubDetails(id: string, html: string, base: URL): MediaDetails {
+  const rawTitle = classText(html, 'movie-title') ??
+    html.match(/<h1\\b[^>]*>([\\s\\S]*?)<\\/h1>/i)?.[1] && textContent(html.match(/<h1\\b[^>]*>([\\s\\S]*?)<\\/h1>/i)?.[1] ?? '') ||
+    html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i)?.[1] ||
+    html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:title["']/i)?.[1];
+  if (!rawTitle) throw new Error('4KHDHub title missing');
+  const title = rawTitle.replace(/\\s*\\(?(?:19|20)\\d{2}\\)?\\s*$/, '').trim();
+  const isSeries = id.includes('-series-');
+  const desc = classText(html, 'content-section') ?? html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i)?.[1] ?? null;
+  const posterRaw = html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/i)?.[1] ??
+    html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']/i)?.[1];
+  let poster: string | null = null;
+  if (posterRaw) { try { const u = new URL(decodeHtml(posterRaw), base); if (u.protocol === 'https:' && u.origin === base.origin) poster = u.toString(); } catch {} }
+  const episodeBlocks = html.match(/<[^>]*class=["'][^"']*\\bepisode-download-item\\b[^"']*["'][^>]*>[\\s\\S]*?<\\/[^>]+>/gi) ?? [];
+  const seasonsMap = new Map<number, Set<number>>();
+  for (const block of episodeBlocks) {
+    const file = classText(block, 'episode-file-title') ?? '';
+    const ep = parseEpisode(file);
+    if (!ep) continue;
+    const set = seasonsMap.get(ep.season) ?? new Set<number>(); set.add(ep.episode); seasonsMap.set(ep.season, set);
+  }
+  const seasons = [...seasonsMap.entries()].sort(([a],[b])=>a-b).map(([number, episodes])=>({
+    number, episodes:[...episodes].sort((a,b)=>a-b).map(n=>({season:number,number:n,title:null,overview:null}))
+  }));
+  const posterUrl = poster;
+  const rawGenres = html.match(/<[^>]*class=["'][^"']*\\bbadge-outline\\b[^"']*["'][^>]*>[\\s\\S]*?<\\/[^>]+>/gi) ?? [];
+  const genres = rawGenres.map(block=>textContent(block)).filter(v=>/^(action|adventure|animation|comedy|crime|documentary|drama|family|fantasy|history|horror|music|mystery|romance|science fiction|sci-fi|thriller|war|western)$/i.test(v));
+  const releaseYear = firstYear(metadata(html,'Release:')) ?? firstYear(metadata(html,'Last Air:')) ?? firstYear(rawTitle);
+  return {
+    id:{provider:'fourkhdhub',value:id}, title, media_type:isSeries?'series':'movie', year:releaseYear,
+    description:desc ? textContent(desc).slice(0,5000) : null, tagline:classText(html,'movie-tagline'),
+    imdb_rating:classText(html,'imdb-score'), director:metadata(html,'Director:'), stars:metadata(html,'Stars:'),
+    prints:metadata(html,'Print:') ?? metadata(html,'Prints:'), audios:metadata(html,'Audios:'),
+    poster_url:posterUrl, duration:null, genres, seasons, dubs:[],
+  };
+}
+
+export function parseFourKHdHubReleases(html: string, base: URL, season: number, episode: number): Release[] {
+  const selector = season > 0 ? 'episode-download-item' : 'download-item';
+  const blocks = html.match(new RegExp(`<[^>]*class=["'][^"']*\\\\b${selector}\\\\b[^"']*["'][^>]*>[\\s\\S]*?<\\\\/[^>]+>`, 'gi')) ?? [];
+  const grouped = new Map<string, Release>();
+  for (const block of blocks) {
+    const filename = classText(block, season > 0 ? 'episode-file-title' : 'file-title') ?? '';
+    if (!filename || /\\.zip$/i.test(filename) || /complete season|season pack/i.test(filename)) continue;
+    const ep = parseEpisode(filename);
+    if (season > 0 && (ep?.season !== season || ep?.episode !== episode)) continue;
+    const mirrors = (block.match(/<a\\b[^>]*>/gi) ?? []).flatMap(tag => {
+      const href = attr(tag,'href');
+      const url = href ? safeMirror(href,base) : null;
+      if (!url) return [];
+      const label = textContent(attr(tag,'title') ?? attr(tag,'aria-label') ?? attr(tag,'href') ?? 'Source') || 'Source';
+      const resolver = /hubcloud\\.|hubdrive\\.|greenmotors\\.|greenmountmotors\\./i.test(url);
+      return [{label:label.slice(0,120),resolver_url:url,headers:[] as [string,string][],direct_file:!resolver}];
+    });
+    if (!mirrors.length) continue;
+    const key = filename.toLowerCase().replace(/[^a-z0-9]/g,'');
+    const sizeText = (block.match(/<[^>]*class=["'][^"']*\\b(?:badge-size|badge)\\b[^"']*["'][^>]*>[\\s\\S]*?<\\/[^>]+>/gi) ?? []).map(textContent).find(v=>sizeBytes(v)!==null) ?? '';
+    const existing = grouped.get(key);
+    if (existing) {
+      for (const mirror of mirrors) if (!existing.mirrors.some(m=>m.resolver_url===mirror.resolver_url)) existing.mirrors.push(mirror);
+    } else {
+      grouped.set(key,{provider:'fourkhdhub',filename,quality:quality(filename),codec:codec(filename),
+        language:language(filename) ?? language(metadata(html,'Audios:') ?? ''),size_bytes:sizeBytes(sizeText),
+        season:ep?.season ?? null,episode:ep?.episode ?? null,mirrors,resource_id:null});
+    }
+  }
+  const score=(v:string|null)=>v==='2160p'?4:v==='1080p'?3:v==='720p'?2:v==='480p'?1:0;
+  return [...grouped.values()].sort((a,b)=>score(b.quality)-score(a.quality)||(b.size_bytes??0)-(a.size_bytes??0)).slice(0,100);
+}
+
+export async function searchFourKHdHub(query: string, configuredBase?: string): Promise<CatalogItem[]> {
+  const base = safeBaseUrl(configuredBase);
+  const url = new URL(base);
+  url.searchParams.set('s', query);
+  const html = await fetchHtml(url);
+  return parseCards(base, html);
 }
