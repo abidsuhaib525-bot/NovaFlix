@@ -316,7 +316,7 @@ export function parseFourKHdHubReleases(html: string, base: URL, season: number,
     });
     if (!mirrors.length) continue;
     const key = filename.toLowerCase().replace(/[^a-z0-9]/g,'');
-    const sizeText = (block.match(/<[^>]*class=["'][^"']*\\b(?:badge-size|badge)\\b[^"']*["'][^>]*>[\\s\\S]*?<\\/[^>]+>/gi) ?? []).map(textContent).find(v=>sizeBytes(v)!==null) ?? '';
+    const sizeText = [...classBlocks(block, 'badge-size'), ...classBlocks(block, 'badge')].map(textContent).find(v => sizeBytes(v) !== null) ?? '';
     const existing = grouped.get(key);
     if (existing) {
       for (const mirror of mirrors) if (!existing.mirrors.some(m=>m.resolver_url===mirror.resolver_url)) existing.mirrors.push(mirror);
