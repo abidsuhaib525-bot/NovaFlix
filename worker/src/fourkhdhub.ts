@@ -303,7 +303,7 @@ function pixelDrainApiUrl(raw: string): string | null {
     else if (url.pathname.startsWith('/api/file/')) id = url.pathname.slice('/api/file/'.length).replace(/^\/+|\/+$/g, '');
     else return null;
     if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) return null;
-    return \`https://\${url.hostname}/api/file/\${id}?download\`;
+    return `https://${url.hostname}/api/file/${id}?download`;
   } catch {
     return null;
   }
@@ -325,7 +325,7 @@ function unwrapWatchOnlineUrl(raw: string): string | null {
 }
 
 function mirrorPriority(url: string, label: string, intent: 'playback' | 'download'): number {
-  const value = \`\${url} \${label}\`.toLowerCase();
+  const value = `${url} ${label}`.toLowerCase();
   if (value.includes('pixel.hubcloud.') || value.includes('googleusercontent.com') ||
       value.includes('cloudflarestorage.com') || value.includes('r2.cloudflarestorage.com') ||
       value.includes('fsl server') || value.includes('r2.dev') ||
