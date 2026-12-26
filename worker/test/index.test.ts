@@ -40,6 +40,23 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('reports media worker readiness only when URL and token are both configured without exposing the token', async () => {
+    const missingToken = await request('/api/health', {}, {
+      MEDIA_WORKER_URL: 'https://media.internal.example',
+    });
+    expect(missingToken.status).toBe(200);
+    await expect(missingToken.json()).resolves.toMatchObject({ media_worker_configured: false });
+
+    const configured = await request('/api/health', {}, {
+      MEDIA_WORKER_URL: 'https://media.internal.example',
+      MEDIA_WORKER_TOKEN: 'secret-test-token',
+    });
+    expect(configured.status).toBe(200);
+    const body = await configured.json() as Record<string, unknown>;
+    expect(body.media_worker_configured).toBe(true);
+    expect(JSON.stringify(body)).not.toContain('secret-test-token');
+  });
+
   it('allows CORS only for the configured frontend origin', async () => {
     const allowed = await request('/api/health', {
       headers: { origin: 'https://app.example.com' },
