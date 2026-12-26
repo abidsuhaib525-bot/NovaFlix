@@ -22,7 +22,8 @@ function safeBaseUrl(raw?: string): URL {
   if (url.protocol !== 'https:' || !host || ipLiteral || url.username || url.password ||
       (url.port && url.port !== '443') || url.search || url.hash ||
       host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
-      host.endsWith('.internal') || host.endsWith('.home.arpa')) {
+      host.endsWith('.internal') || host.endsWith('.home.arpa') || host.endsWith('.test') ||
+      host.endsWith('.invalid') || host.endsWith('.example')) {
     throw new Error('4KHDHub base URL must be a public HTTPS origin');
   }
   url.pathname = url.pathname.endsWith('/') ? url.pathname : url.pathname + '/';
