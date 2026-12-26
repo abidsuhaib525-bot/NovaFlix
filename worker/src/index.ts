@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { isAccessEmailAllowed, verifyCloudflareAccessJwt } from './access';
 import { handlePlaybackProxyRequest } from './playback-handler';
-import { searchFourKHdHub } from './fourkhdhub';
+import { fetchFourKHdHubPage, parseFourKHdHubDetails, parseFourKHdHubReleases, searchFourKHdHub } from './fourkhdhub';
 import type { PlaybackSessionRecord } from './playback-session';
 
 type StoredValue = string | ArrayBuffer;
@@ -1263,6 +1263,16 @@ app.get('/api/details', async (c) => {
   const provider = (c.req.query('provider') ?? '').trim().toLowerCase();
   const id = (c.req.query('id') ?? '').trim();
   if (!provider || !id) return jsonError(400, 'bad_request', 'provider and id are required.');
+  if (provider === 'fourkhdhub') {
+    if (!id.startsWith('/') || id.length > 512) return jsonError(400, 'bad_request', 'A valid 4KHDHub media path is required.');
+    try {
+      const page = await fetchFourKHdHubPage(id, c.env.FOURKHDHUB_BASE_URL);
+      return c.json(parseFourKHdHubDetails(id, page.html, page.base));
+    } catch (error) {
+      console.error('4KHDHub details failed:', error instanceof Error ? error.message : 'unknown error');
+      return jsonError(502, 'upstream', '4KHDHub details are temporarily unavailable.');
+    }
+  }
   if (provider === 'addons') {
     const result = await fetchAddonMetaDetails(c.env, id);
     return new Response(JSON.stringify(result.body), { status: result.status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -1429,6 +1439,22 @@ app.get('/api/browse/:preset', () => notImplemented('Browse catalog'));
 app.get('/api/streams', async (c) => {
   const provider = (c.req.query('provider') ?? '').trim().toLowerCase();
   const id = (c.req.query('id') ?? '').trim();
+  if (provider === 'fourkhdhub') {
+    if (!id.startsWith('/') || id.length > 512) return jsonError(400, 'bad_request', 'A valid 4KHDHub media path is required.');
+    const season = Number(c.req.query('season') ?? 0);
+    const episode = Number(c.req.query('episode') ?? 0);
+    if (!Number.isSafeInteger(season) || season < 0 || !Number.isSafeInteger(episode) || episode < 0 ||
+        (season === 0 && episode !== 0) || (season > 0 && episode === 0)) {
+      return jsonError(400, 'bad_request', 'season and episode must be valid non-negative whole numbers.');
+    }
+    try {
+      const page = await fetchFourKHdHubPage(id, c.env.FOURKHDHUB_BASE_URL);
+      return c.json(parseFourKHdHubReleases(page.html, page.base, season, episode));
+    } catch (error) {
+      console.error('4KHDHub streams failed:', error instanceof Error ? error.message : 'unknown error');
+      return jsonError(502, 'upstream', '4KHDHub sources are temporarily unavailable.');
+    }
+  }
   if (provider !== 'addons') return notImplemented('Stream resolution for ' + (provider || 'unknown provider'));
   if (!id) return jsonError(400, 'bad_request', 'id is required.');
   const season = Number(c.req.query('season') ?? 0);
