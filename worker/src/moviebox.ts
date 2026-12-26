@@ -184,7 +184,8 @@ export function movieBoxCaptionsToOptions(payload: unknown): MovieBoxSubtitle[] 
   const seen = new Set<string>();
   return captions.flatMap(value => {
     const caption = record(value);
-    const url = str(caption?.url);
+    const rawUrl = str(caption?.url);
+    const url = safeHttpUrl(rawUrl);
     if (!url || url.includes('aa348f2541d13ffe') || seen.has(url)) return [];
     const size = numberValue(caption?.size) ?? 0;
     if (size > 0 && size <= 50) return [];
