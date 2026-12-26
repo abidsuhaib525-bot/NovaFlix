@@ -287,6 +287,100 @@ describe('NovaFlix Worker API', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('proxies bounded Stremio metadata and maps series details to the frontend contract', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://addons.example/base/manifest.json',
+      name: 'Metadata Addon',
+      version: '1.0.0',
+      description: null,
+      enabled: true,
+      provides_catalog: false,
+      provides_meta: true,
+      provides_stream: false,
+      id_prefixes: ['tt'],
+      types: ['movie', 'series'],
+    }]));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://addons.example/base/meta/series/tt123.json');
+      expect(init?.redirect).toBe('manual');
+      expect(init?.signal).toBeDefined();
+      return new Response(JSON.stringify({ meta: {
+        id: 'tt123',
+        type: 'series',
+        name: 'Example Series',
+        releaseInfo: '2022-01-01',
+        poster: 'https://img.example/poster.jpg',
+        description: 'A series description',
+        imdbRating: '8.1',
+        runtime: '45m',
+        genres: ['Drama', 'Mystery'],
+        director: ['Director One'],
+        cast: ['Actor One', 'Actor Two'],
+        videos: [
+          { season: '1', episode: '2', title: 'Second Episode', overview: 'Episode summary' },
+          { season: 1, number: 1, name: 'Pilot' },
+        ],
+      } }), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await request('/api/details?provider=addons&id=' +
+      encodeURIComponent('series:tt123'), {}, env);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      id: { provider: 'addons', value: 'series:tt123' },
+      title: 'Example Series',
+      media_type: 'series',
+      year: '2022',
+      description: 'A series description',
+      tagline: null,
+      imdb_rating: '8.1',
+      director: 'Director One',
+      stars: 'Actor One, Actor Two',
+      prints: null,
+      audios: null,
+      poster_url: 'https://img.example/poster.jpg',
+      duration: '45m',
+      genres: ['Drama', 'Mystery'],
+      seasons: [{
+        number: 1,
+        episodes: [
+          { season: 1, number: 1, title: 'Pilot', overview: null },
+          { season: 1, number: 2, title: 'Second Episode', overview: 'Episode summary' },
+        ],
+      }],
+      dubs: [],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects addon metadata when addons are disabled or the ID prefix is unsupported', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://addons.example/manifest.json',
+      name: 'Metadata Addon',
+      version: null,
+      description: null,
+      enabled: true,
+      provides_catalog: false,
+      provides_meta: true,
+      provides_stream: false,
+      id_prefixes: ['tt'],
+      types: ['movie'],
+    }]));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const disabled = await request('/api/details?provider=addons&id=movie%3Att123', {}, env);
+    expect(disabled.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
+    const unsupported = await request('/api/details?provider=addons&id=movie%3Aother123', {}, env);
+    expect(unsupported.status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('does not follow addon manifest redirects', async () => {
     const env = testEnv();
     const fetchMock = vi.fn(async () => new Response(null, {
