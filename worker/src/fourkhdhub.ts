@@ -219,6 +219,19 @@ function safeMirror(value: string, base: URL): string | null {
   } catch { return null; }
 }
 
+// Resolver classification uses exact known provider domains. Substring checks such as
+// host.includes('hubcloud.') misclassify attacker-controlled names like hubcloud.attacker.tld.
+function isHubCloudHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  return ['hubcloud.ist', 'hubcloud.cx', 'hubcloud.fans'].some(
+    (domain) => host === domain || host.endsWith('.' + domain),
+  );
+}
+
+function isResolverHost(hostname: string): boolean {
+  return isHubCloudHost(hostname);
+}
+
 function quality(value: string): string | null {
   const upper = value.toUpperCase();
   if (/\b(?:2160P|4K|UHD)\b/.test(upper)) return '2160p';
@@ -314,7 +327,7 @@ export function parseFourKHdHubReleases(html: string, base: URL, season: number,
       if (!url) return [];
       const visible = textContent(anchor.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, ''));
       const label = visible || attr(opening,'title') || attr(opening,'aria-label') || 'Source';
-      const resolver = /hubcloud\.|hubdrive\.|greenmotors\.|greenmountmotors\./i.test(url);
+      const resolver = isResolverHost(new URL(url).hostname);
       return [{label:label.slice(0,120),resolver_url:url,headers:[] as [string,string][],direct_file:!resolver}];
     });
     if (!mirrors.length) continue;
