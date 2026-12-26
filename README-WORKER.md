@@ -8,7 +8,7 @@ listing and enable/disable controls, TV playlist/channel management and the
 allowlisted TV HLS proxy, plus generic HLS/DASH playback sessions backed by
 Durable Objects. Generic playback is implemented but remains fail-closed until
 the owner configures and reviews the exact `PLAYBACK_ALLOWED_HOSTS` list.
-Unported provider adapters and media downloads still require dedicated ports.
+Download API routes now use a bounded, authenticated proxy to a separate media service; the service itself is not deployed, so downloads remain unavailable until it is implemented and configured. Unported provider adapters still require dedicated ports.
 
 ## Run locally
 
