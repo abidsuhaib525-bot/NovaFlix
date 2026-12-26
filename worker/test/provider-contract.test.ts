@@ -103,6 +103,25 @@ describe('API wire contract: providers', () => {
     }
   });
 
+  it('replaces invalid numeric HTML entities instead of crashing the provider parser', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(`
+      <a class="movie-card" href="/invalid-entities-2026/">
+        <div class="movie-card-title">Bad &#999999999; and &#x110000; entity</div>
+        <div class="movie-card-meta">2026</div>
+      </a>
+    `, { headers: { 'content-type': 'text/html' } })) as typeof fetch;
+    try {
+      const response = await app.request('/api/search?provider=fourkhdhub&q=entities', {}, env(true));
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject([
+        { title: 'Bad � and � entity', year: '2026' },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('maps 4KHDHub metadata and series episode structure', async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => new Response(`
