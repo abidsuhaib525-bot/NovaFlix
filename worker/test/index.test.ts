@@ -120,14 +120,14 @@ describe('NovaFlix Worker API', () => {
           name: 'Stream Addon 1080p',
           title: 'Example.Series.S02E04.1080p.WEB-DL.HEVC.mkv',
           description: '💾 2.5 GB English',
-          url: 'https://cdn.streams.example/video.m3u8',
+          url: 'https://cdn.streams.example.com/video.m3u8',
           behaviorHints: {
             videoSize: 2684354560,
             headers: { 'User-Agent': 'NovaFlix Test', Referer: 'https://streams.example/', Cookie: 'must-not-pass' },
           },
         },
-        { name: 'Unsafe HTTP', url: 'http://cdn.streams.example/video.mp4' },
-        { name: 'Not web ready', url: 'https://cdn.streams.example/torrent', behaviorHints: { notWebReady: true } },
+        { name: 'Unsafe HTTP', url: 'http://cdn.streams.example.com/video.mp4' },
+        { name: 'Not web ready', url: 'https://cdn.streams.example.com/torrent', behaviorHints: { notWebReady: true } },
         { name: 'Unsafe local', url: 'https://localhost/private.mp4' },
       ] }), { headers: { 'content-type': 'application/json' } });
     });
@@ -146,7 +146,7 @@ describe('NovaFlix Worker API', () => {
       episode: 4,
       mirrors: [{
         label: 'Stream Addon · Stream Addon 1080p',
-        resolver_url: 'https://cdn.streams.example/video.m3u8',
+        resolver_url: 'https://cdn.streams.example.com/video.m3u8',
         headers: [['user-agent', 'NovaFlix Test'], ['referer', 'https://streams.example/']],
         direct_file: true,
       }],
