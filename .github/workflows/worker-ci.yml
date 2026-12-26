@@ -11,10 +11,15 @@ on:
   pull_request:
     paths:
       - "worker/**"
+      - "web/**"
       - ".github/workflows/worker-ci.yml"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: novaflix-worker-ci-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   worker:
@@ -65,18 +70,32 @@ jobs:
           name: frontend-lockfile
           path: web/package-lock.json
           if-no-files-found: error
+
+  commit-audited-lockfile:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/migration/hono-cloudflare-workers'
+    needs: worker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: migration/hono-cloudflare-workers
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-lockfile
+          path: web
       - name: Commit audited frontend lockfile
-        if: github.event_name == 'push' && github.ref == 'refs/heads/migration/hono-cloudflare-workers'
-        working-directory: .
         run: |
           if git diff --quiet -- web/package-lock.json; then
             echo "Frontend lockfile is already current."
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add web/package.json web/package-lock.json
-            git commit -m "Fix vulnerable frontend dependency lockfile"
-            git fetch origin migration/hono-cloudflare-workers
-            git -c rebase.autoStash=true rebase origin/migration/hono-cloudflare-workers
-            git push origin HEAD:migration/hono-cloudflare-workers
+            exit 0
           fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/package-lock.json
+          git commit -m "Fix vulnerable frontend dependency lockfile"
+          git fetch origin migration/hono-cloudflare-workers
+          git -c rebase.autoStash=true rebase origin/migration/hono-cloudflare-workers
+          git push origin HEAD:migration/hono-cloudflare-workers
