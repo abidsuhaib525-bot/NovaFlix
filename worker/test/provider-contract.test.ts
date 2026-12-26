@@ -174,14 +174,14 @@ describe('API wire contract: providers', () => {
 
   it('extracts and ranks bounded HubCloud candidates without fetching them', () => {
     const wrapperTarget = 'https://cdn.example.net/video.mkv';
-    const wrapped = \`https://watcher.pages.dev/?u=\${btoa(wrapperTarget)}\`;
-    const html = \`
+    const wrapped = `https://watcher.pages.dev/?u=${btoa(wrapperTarget)}`;
+    const html = `
       <a href="https://unknown.example.net/file.mkv">Unknown mirror</a>
       <a href="https://pixeldrain.com/u/abc_123">PixelDrain</a>
-      <a href="\${wrapped}">Watch Online</a>
+      <a href="${wrapped}">Watch Online</a>
       <a href="https://hubcloud.attacker.com/drive/evil">Deceptive host</a>
       <script>const x = "https://pixeldrain.dev/u/script_42";</script>
-    \`;
+    `;
     const candidates = extractHubCloudCandidates(html);
     expect(candidates.map((candidate) => candidate.url)).toEqual([
       'https://cdn.example.net/video.mkv',
@@ -193,10 +193,10 @@ describe('API wire contract: providers', () => {
   });
 
   it('rejects unsafe Watch Online targets and caps candidate extraction', () => {
-    const unsafe = \`https://watcher.pages.dev/?u=\${btoa('http://127.0.0.1/private')}\`;
-    expect(extractHubCloudCandidates(\`<a href="\${unsafe}">Watch Online</a>\`)).toEqual([]);
+    const unsafe = `https://watcher.pages.dev/?u=${btoa('http://127.0.0.1/private')}`;
+    expect(extractHubCloudCandidates(`<a href="${unsafe}">Watch Online</a>`)).toEqual([]);
     const links = Array.from({ length: 120 }, (_, i) =>
-      \`<a href="https://cdn.example.net/\${i}.mkv">Mirror \${i}</a>\`).join('');
+      `<a href="https://cdn.example.net/${i}.mkv">Mirror ${i}</a>`).join('');
     expect(extractHubCloudCandidates(links)).toHaveLength(100);
     expect(extractHubCloudCandidates('x'.repeat(2 * 1024 * 1024 + 1))).toEqual([]);
   });
