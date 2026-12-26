@@ -232,6 +232,59 @@ function isResolverHost(hostname: string): boolean {
   return isHubCloudHost(hostname);
 }
 
+function decodeBase64Utf8(value: string): string | null {
+  if (!value || value.length > 65_536 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+    return null;
+  }
+  try {
+    const binary = atob(value);
+    if (binary.length > 48_000) return null;
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function rot13(value: string): string {
+  return value.replace(/[a-zA-Z]/g, (character) => {
+    const code = character.charCodeAt(0);
+    const base = code >= 97 ? 97 : 65;
+    return String.fromCharCode(base + ((code - base + 13) % 26));
+  });
+}
+
+// Mirrors the source resolver's nested Base64 -> Base64 -> ROT13 ->
+// Base64 -> JSON.o -> Base64 decoding, but never fetches the decoded URL.
+export function extractGreenMotorsTarget(html: string): string | null {
+  if (html.length > MAX_HTML_BYTES) return null;
+  const match = html.match(/\\bs\\(\\s*(['"])o\\1\\s*,\\s*(['"])([A-Za-z0-9+/=]+)\\2/);
+  const payload = match?.[3];
+  if (!payload) return null;
+
+  const first = decodeBase64Utf8(payload);
+  if (!first) return null;
+  const second = decodeBase64Utf8(first);
+  if (!second) return null;
+  const third = decodeBase64Utf8(rot13(second));
+  if (!third) return null;
+
+  let parsed: unknown;
+  try { parsed = JSON.parse(third); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || !('o' in parsed) ||
+      typeof (parsed as { o?: unknown }).o !== 'string') return null;
+
+  const target = decodeBase64Utf8((parsed as { o: string }).o);
+  if (!target) return null;
+  try {
+    const url = new URL(target);
+    return safeMirror(url.toString(), new URL('https://4khdhub.one/'));
+  } catch {
+    return null;
+  }
+}
+
 function quality(value: string): string | null {
   const upper = value.toUpperCase();
   if (/\b(?:2160P|4K|UHD)\b/.test(upper)) return '2160p';
