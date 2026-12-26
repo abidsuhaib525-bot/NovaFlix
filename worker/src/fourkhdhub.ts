@@ -160,13 +160,13 @@ function classText(html: string, className: string): string | null {
 }
 
 function classBlocks(html: string, className: string): string[] {
-  const escaped = className.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\function metadata(html: string, label: string): string | null {');
-  const opening = new RegExp(`<([a-z][\\\\w:-]*)\\\\b(?=[^>]*\\\\bclass=["'][^"']*\\\\b${escaped}\\\\b)[^>]*>`, 'gi');
+  const escaped = className.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&');
+  const opening = new RegExp(`<([a-z][\\w:-]*)\\b(?=[^>]*\\bclass=["'][^"']*\\b${escaped}\\b)[^>]*>`, 'gi');
   const blocks: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = opening.exec(html)) !== null) {
     const tag = match[1];
-    const token = new RegExp(`<\\\\/?${tag}\\\\b[^>]*>`, 'gi');
+    const token = new RegExp(`<\\/?${tag}\\b[^>]*>`, 'gi');
     token.lastIndex = opening.lastIndex;
     let depth = 1, end = html.length, part: RegExpExecArray | null;
     while ((part = token.exec(html)) !== null) {
@@ -181,13 +181,11 @@ function classBlocks(html: string, className: string): string[] {
 }
 
 function metadata(html: string, label: string): string | null {
-  const blocks = html.match(/<[^>]*class=["'][^"']*\bmetadata-item\b[^"']*["'][^>]*>[\s\S]*?<\/[^>]+>/gi) ?? [];
-  for (const block of blocks) {
+  for (const block of classBlocks(html, 'metadata-item')) {
     if (classText(block, 'metadata-label') === label) return classText(block, 'metadata-value');
   }
   return null;
 }
-
 function safePageUrl(base: URL, id: string): URL {
   if (!id.startsWith('/') || id.startsWith('//') || id.length > 512 || /[\r\n]/.test(id)) {
     throw new Error('invalid 4KHDHub media identifier');
@@ -275,7 +273,7 @@ export function parseFourKHdHubDetails(id: string, html: string, base: URL): Med
     html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']/i)?.[1];
   let poster: string | null = null;
   if (posterRaw) { try { const u = new URL(decodeHtml(posterRaw), base); if (u.protocol === 'https:' && u.origin === base.origin) poster = u.toString(); } catch {} }
-  const episodeBlocks = html.match(/<[^>]*class=["'][^"']*\bepisode-download-item\b[^"']*["'][^>]*>[\s\S]*?<\/[^>]+>/gi) ?? [];
+  const episodeBlocks = classBlocks(html, 'episode-download-item');
   const seasonsMap = new Map<number, Set<number>>();
   for (const block of episodeBlocks) {
     const file = classText(block, 'episode-file-title') ?? '';
@@ -287,7 +285,7 @@ export function parseFourKHdHubDetails(id: string, html: string, base: URL): Med
     number, episodes:[...episodes].sort((a,b)=>a-b).map(n=>({season:number,number:n,title:null,overview:null}))
   }));
   const posterUrl = poster;
-  const rawGenres = html.match(/<[^>]*class=["'][^"']*\bbadge-outline\b[^"']*["'][^>]*>[\s\S]*?<\/[^>]+>/gi) ?? [];
+  const rawGenres = classBlocks(html, 'badge-outline');
   const genres = rawGenres.map(block=>textContent(block)).filter(v=>/^(action|adventure|animation|comedy|crime|documentary|drama|family|fantasy|history|horror|music|mystery|romance|science fiction|sci-fi|thriller|war|western)$/i.test(v));
   const releaseYear = firstYear(metadata(html,'Release:')) ?? firstYear(metadata(html,'Last Air:')) ?? firstYear(rawTitle);
   return {
@@ -305,7 +303,7 @@ export function parseFourKHdHubReleases(html: string, base: URL, season: number,
   const grouped = new Map<string, Release>();
   for (const block of blocks) {
     const filename = classText(block, season > 0 ? 'episode-file-title' : 'file-title') ?? '';
-    if (!filename || /\\.zip$/i.test(filename) || /complete season|season pack/i.test(filename)) continue;
+    if (!filename || /\.zip$/i.test(filename) || /complete season|season pack/i.test(filename)) continue;
     const ep = parseEpisode(filename);
     if (season > 0 && (ep?.season !== season || ep?.episode !== episode)) continue;
     const mirrors = (block.match(/<a\b[^>]*>/gi) ?? []).flatMap(tag => {
@@ -313,7 +311,7 @@ export function parseFourKHdHubReleases(html: string, base: URL, season: number,
       const url = href ? safeMirror(href,base) : null;
       if (!url) return [];
       const label = textContent(attr(tag,'title') ?? attr(tag,'aria-label') ?? attr(tag,'href') ?? 'Source') || 'Source';
-      const resolver = /hubcloud\\.|hubdrive\\.|greenmotors\\.|greenmountmotors\\./i.test(url);
+      const resolver = /hubcloud\.|hubdrive\.|greenmotors\.|greenmountmotors\./i.test(url);
       return [{label:label.slice(0,120),resolver_url:url,headers:[] as [string,string][],direct_file:!resolver}];
     });
     if (!mirrors.length) continue;
