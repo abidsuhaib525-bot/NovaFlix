@@ -194,6 +194,29 @@ describe('API wire contract: providers', () => {
     expect(candidates.map((candidate) => candidate.priority)).toEqual([0, 2, 2, 4, 4]);
   });
 
+  it('ranks HubCloud candidates differently for playback and download intent', () => {
+    const html = `
+      <a href="https://rr.googlevideo.com/videoplayback?id=abc">Google Video</a>
+      <a href="https://worker.example.workers.dev/file.mkv">Worker mirror</a>
+      <a href="https://pixeldrain.com/u/intent_42">PixelDrain</a>
+    `;
+    const playback = extractHubCloudCandidates(html, 'playback');
+    const download = extractHubCloudCandidates(html, 'download');
+
+    expect(playback.map((candidate) => candidate.url)).toEqual([
+      'https://rr.googlevideo.com/videoplayback?id=abc',
+      'https://pixeldrain.com/api/file/intent_42?download',
+      'https://worker.example.workers.dev/file.mkv',
+    ]);
+    expect(playback.map((candidate) => candidate.priority)).toEqual([0, 2, 4]);
+    expect(download.map((candidate) => candidate.url)).toEqual([
+      'https://worker.example.workers.dev/file.mkv',
+      'https://pixeldrain.com/api/file/intent_42?download',
+      'https://rr.googlevideo.com/videoplayback?id=abc',
+    ]);
+    expect(download.map((candidate) => candidate.priority)).toEqual([0, 2, 3]);
+  });
+
   it('rejects unsafe Watch Online targets and caps candidate extraction', () => {
     const unsafe = `https://watcher.pages.dev/?u=${btoa('http://127.0.0.1/private')}`;
     expect(extractHubCloudCandidates(`<a href="${unsafe}">Watch Online</a>`)).toEqual([]);
