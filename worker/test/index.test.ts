@@ -40,6 +40,20 @@ describe('NovaFlix Worker API', () => {
     });
   });
 
+  it('allows CORS only for the configured frontend origin', async () => {
+    const allowed = await request('/api/health', {
+      headers: { origin: 'https://app.example.com' },
+    }, { APP_ORIGIN: 'https://app.example.com' });
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
+
+    const rejected = await request('/api/health', {
+      headers: { origin: 'https://attacker.example' },
+    }, { APP_ORIGIN: 'https://app.example.com' });
+    expect(rejected.status).toBe(200);
+    expect(rejected.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
   it('fails closed when Cloudflare Access configuration is missing', async () => {
     const response = await app.request('/api/providers', {}, {});
     expect(response.status).toBe(503);
