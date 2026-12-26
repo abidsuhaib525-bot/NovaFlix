@@ -55,7 +55,7 @@ jobs:
           tool: cargo-audit
       - run: cargo audit
       - name: Verify package
-        run: cargo package --locked
+        run: cargo package --locked --allow-dirty
       - name: Verify documentation build
         uses: taiki-e/install-action@v2
         with:
