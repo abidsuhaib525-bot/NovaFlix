@@ -35,9 +35,21 @@ describe('API wire contract: providers', () => {
       { kind: 'dramachi', label: 'Dramachi', available: true, enabled: true },
       { kind: 'bdix_circleftp', label: 'CircleFTP (BDIX)', available: false, enabled: false },
       { kind: 'bdix_dhakaflix', label: 'DhakaFlix (BDIX)', available: false, enabled: false },
-      { kind: 'addons', label: 'Addons', available: false, enabled: false },
+      { kind: 'addons', label: 'Addons', available: true, enabled: false },
     ]);
     expect(providers.every((provider) => typeof provider.capabilities.supports_search === 'boolean')).toBe(true);
+    const addons = providers.find((provider) => provider.kind === 'addons');
+    expect(addons).toMatchObject({
+      available: true,
+      enabled: false,
+      capabilities: {
+        supports_search: false,
+        supports_pagination: false,
+        supports_series: true,
+        supports_subtitles: false,
+        supports_homepage: false,
+      },
+    });
   });
 
   it('marks Dramachi unavailable when owner authorization is absent', async () => {
