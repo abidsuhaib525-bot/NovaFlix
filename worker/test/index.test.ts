@@ -57,6 +57,90 @@ describe('NovaFlix Worker API', () => {
     expect(JSON.stringify(body)).not.toContain('secret-test-token');
   });
 
+  it('installs and lists a validated Stremio addon manifest', async () => {
+    const env = testEnv();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://addons.example/manifest.json');
+      expect(init?.redirect).toBe('manual');
+      return new Response(JSON.stringify({
+        id: 'org.example.addon',
+        name: 'Example Catalog',
+        version: '1.2.3',
+        description: 'A test catalog',
+        resources: ['catalog', { name: 'meta' }, { name: 'stream' }],
+        types: ['movie', 'series'],
+        idPrefixes: ['tt'],
+        catalogs: [{ type: 'movie', id: 'popular' }],
+      }), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const installed = await request('/api/addons', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ manifest_url: 'stremio://addons.example' }),
+    }, env);
+    expect(installed.status).toBe(200);
+    await expect(installed.json()).resolves.toMatchObject({
+      manifest_url: 'https://addons.example/manifest.json',
+      name: 'Example Catalog',
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: true,
+      provides_stream: true,
+      id_prefixes: ['tt'],
+      types: ['movie', 'series'],
+    });
+    const listed = await request('/api/addons', {}, env);
+    expect(listed.status).toBe(200);
+    await expect(listed.json()).resolves.toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects unsafe addon manifest URLs before making an upstream request', async () => {
+    const env = testEnv();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await request('/api/addons', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ manifest_url: 'http://127.0.0.1:8080/manifest.json' }),
+    }, env);
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('toggles and removes installed addons with index validation', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://addons.example/manifest.json',
+      name: 'Example',
+      version: null,
+      description: null,
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: false,
+      provides_stream: false,
+      id_prefixes: [],
+      types: ['movie'],
+    }]));
+    const toggled = await request('/api/addons/0/toggle', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    }, env);
+    expect(toggled.status).toBe(200);
+    await expect(toggled.json()).resolves.toEqual({ ok: true });
+    const afterToggle = await request('/api/addons', {}, env);
+    await expect(afterToggle.json()).resolves.toMatchObject([{ enabled: false }]);
+
+    const removed = await request('/api/addons/0', { method: 'DELETE' }, env);
+    expect(removed.status).toBe(200);
+    const afterRemove = await request('/api/addons', {}, env);
+    await expect(afterRemove.json()).resolves.toEqual([]);
+    const missing = await request('/api/addons/0', { method: 'DELETE' }, env);
+    expect(missing.status).toBe(404);
+  });
+
   it('allows CORS only for the configured frontend origin', async () => {
     const allowed = await request('/api/health', {
       headers: { origin: 'https://app.example.com' },
