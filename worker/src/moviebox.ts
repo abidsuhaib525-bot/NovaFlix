@@ -69,7 +69,7 @@ export function movieBoxSubjectToCatalog(value: unknown): MovieBoxCatalogItem | 
   const id = idString(first(subject.subjectId, subject.id));
   if (!id) return null;
   const stype = numberValue(first(subject.subjectType, subject.stype)) ?? 1;
-  const poster = first(objectAt(subject.cover, 'url')?.url, subject.coverUrl, subject.poster, subject.pic);
+  const poster = first(textAt(subject.cover, 'url'), subject.coverUrl, subject.poster, subject.pic);
   return {
     id: { provider: 'moviebox', value: id },
     title: textAt(subject, 'title', 'name') ?? 'Unknown',
