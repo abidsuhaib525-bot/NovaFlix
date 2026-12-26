@@ -32,7 +32,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - name: Generate deterministic Worker lockfile
+        run: npm install --package-lock-only
+      - name: Install locked Worker dependencies
+        run: npm ci
       - name: Dependency audit summary
         run: |
           npm audit --json > /tmp/npm-audit.json || true
@@ -70,6 +73,12 @@ jobs:
           name: frontend-lockfile
           path: web/package-lock.json
           if-no-files-found: error
+      - name: Upload Worker lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-lockfile
+          path: worker/package-lock.json
+          if-no-files-found: error
 
   commit-audited-lockfile:
     if: github.event_name == 'push' && github.ref == 'refs/heads/migration/hono-cloudflare-workers'
@@ -85,17 +94,22 @@ jobs:
         with:
           name: frontend-lockfile
           path: web
-      - name: Commit audited frontend lockfile
+      - name: Download Worker lockfile
+        uses: actions/download-artifact@v4
+        with:
+          name: worker-lockfile
+          path: worker
+      - name: Commit audited dependency lockfiles
         run: |
-          if git diff --quiet -- web/package-lock.json; then
-            echo "Frontend lockfile is already current."
+          if git diff --quiet -- web/package-lock.json worker/package-lock.json; then
+            echo "Dependency lockfiles are already current."
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add web/package-lock.json
-          git commit -m "Fix vulnerable frontend dependency lockfile"
+          git add web/package-lock.json worker/package-lock.json
+          git commit -m "Lock audited frontend and Worker dependencies"
           git fetch origin migration/hono-cloudflare-workers
           git -c rebase.autoStash=true rebase origin/migration/hono-cloudflare-workers
           git push origin HEAD:migration/hono-cloudflare-workers
