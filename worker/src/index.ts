@@ -240,7 +240,7 @@ function normalizeAddonManifestUrl(raw: unknown): string | null {
   else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) candidate = 'https://' + candidate;
   try {
     const url = new URL(candidate);
-    const hostname = url.hostname.toLowerCase();
+    const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
     const ipLiteral = hostname.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
     if (url.protocol !== 'https:' || !hostname || url.username || url.password || ipLiteral ||
         (url.port && url.port !== '443') || url.hash ||
