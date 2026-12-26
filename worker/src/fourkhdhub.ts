@@ -364,10 +364,12 @@ export function extractHubCloudCandidates(
   const candidates: HubCloudCandidate[] = [];
   const seen = new Set<string>();
   const add = (raw: string, label: string) => {
-    const wrapped = isWatchOnlineWrapper(raw);
-    const unwrapped = wrapped ? unwrapWatchOnlineUrl(raw) : null;
+    let absolute: string;
+    try { absolute = new URL(raw).toString(); } catch { return; }
+    const wrapped = isWatchOnlineWrapper(absolute);
+    const unwrapped = wrapped ? unwrapWatchOnlineUrl(absolute) : null;
     if (wrapped && !unwrapped) return;
-    const safe = unwrapped ?? safeMirror(raw, new URL('https://4khdhub.one/'));
+    const safe = unwrapped ?? safeMirror(absolute, new URL('https://4khdhub.one/'));
     if (!safe) return;
     const normalized = pixelDrainApiUrl(safe) ?? safe;
     if (seen.has(normalized)) return;
