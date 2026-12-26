@@ -154,7 +154,7 @@ describe('API wire contract: providers', () => {
         <span class="file-title">Film.2024.1080p.mkv</span>
         <a href="https://hubcloud.ist/drive/abc123">Known resolver</a>
         <a href="https://pixel.hubcloud.fans/?id=abc123">Known subdomain</a>
-        <a href="https://hubcloud.attacker.example/drive/evil">Deceptive hostname</a>
+        <a href="https://hubcloud.attacker.com/drive/evil">Deceptive hostname</a>
         <a href="https://evilhubcloud.ist/drive/evil">Substring lookalike</a>
       </div>
     `, { headers: { 'content-type': 'text/html' } })) as typeof fetch;
@@ -165,7 +165,7 @@ describe('API wire contract: providers', () => {
       expect(releases[0]?.mirrors).toEqual([
         { label: 'Known resolver', resolver_url: 'https://hubcloud.ist/drive/abc123', headers: [], direct_file: false },
         { label: 'Known subdomain', resolver_url: 'https://pixel.hubcloud.fans/?id=abc123', headers: [], direct_file: false },
-        { label: 'Deceptive hostname', resolver_url: 'https://hubcloud.attacker.example/drive/evil', headers: [], direct_file: true },
+        { label: 'Deceptive hostname', resolver_url: 'https://hubcloud.attacker.com/drive/evil', headers: [], direct_file: true },
         { label: 'Substring lookalike', resolver_url: 'https://evilhubcloud.ist/drive/evil', headers: [], direct_file: true },
       ]);
     } finally {
