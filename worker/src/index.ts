@@ -258,7 +258,10 @@ async function readBoundedResponseText(response: Response, limit: number): Promi
   const declared = response.headers.get('content-length');
   if (declared !== null) {
     const size = Number(declared);
-    if (!Number.isSafeInteger(size) || size < 0 || size > limit) return null;
+    if (!Number.isSafeInteger(size) || size < 0 || size > limit) {
+      try { await response.body?.cancel(); } catch { /* best-effort cleanup */ }
+      return null;
+    }
   }
   if (!response.body) return '';
   const reader = response.body.getReader();
@@ -316,6 +319,7 @@ async function fetchAddonManifest(manifestUrl: string): Promise<InstalledAddon |
     response = await fetch(manifestUrl, {
       headers: { accept: 'application/json' },
       redirect: 'manual',
+      signal: AbortSignal.timeout(10_000),
     });
   } catch { return null; }
   if (!response.ok || response.status >= 300) {
@@ -326,9 +330,9 @@ async function fetchAddonManifest(manifestUrl: string): Promise<InstalledAddon |
   if (text === null) return null;
   let manifest: unknown;
   try { manifest = JSON.parse(text); } catch { return null; }
-  if (!isRecord(manifest) || typeof manifest.id !== 'string' || !manifest.id.trim() ||
+  if (!isRecord(manifest) || typeof manifest.id !== 'string' || !manifest.id.trim() || manifest.id.length > 200 ||
       typeof manifest.name !== 'string' || !manifest.name.trim() || manifest.name.length > 160) return null;
-  const resources = Array.isArray(manifest.resources) ? manifest.resources : [];
+  const resources = Array.isArray(manifest.resources) ? manifest.resources.slice(0, 128) : [];
   const resourceNames = resources.map((item) => typeof item === 'string' ? item :
     isRecord(item) && typeof item.name === 'string' ? item.name : '').map((name) => name.toLowerCase());
   const stringList = (value: unknown, maxItems: number, maxLength: number): string[] =>
