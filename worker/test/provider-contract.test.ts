@@ -102,6 +102,11 @@ describe('API wire contract: providers', () => {
     }
   });
 
+  it('does not silently repeat page one for unsupported 4KHDHub pagination', async () => {
+    const response = await app.request('/api/search?provider=fourkhdhub&q=test&page=2', {}, env(true));
+    expect(response.status).toBe(501);
+  });
+
   it('rejects 4KHDHub redirects and oversized search pages', async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => new Response('', { status: 302, headers: { location: 'https://attacker.example/' } })) as typeof fetch;
