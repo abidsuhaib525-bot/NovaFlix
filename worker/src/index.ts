@@ -1031,9 +1031,10 @@ function addonStreamSize(text: string, videoSize: unknown): number | null {
   if (typeof videoSize === 'number' && Number.isSafeInteger(videoSize) && videoSize > 0) return videoSize;
   const match = text.match(/(?:💾\s*)?(\d+(?:\.\d+)?)\s*(TB|GB|MB)\b/i);
   if (!match) return null;
-  const factor = match[2].toUpperCase() === 'TB' ? 1024 ** 4
-    : match[2].toUpperCase() === 'GB' ? 1024 ** 3 : 1024 ** 2;
-  const bytes = Number(match[1]) * factor;
+  const unit = (match[2] ?? '').toUpperCase();
+  const amount = Number(match[1] ?? 0);
+  const factor = unit === 'TB' ? 1024 ** 4 : unit === 'GB' ? 1024 ** 3 : 1024 ** 2;
+  const bytes = amount * factor;
   return Number.isSafeInteger(Math.round(bytes)) && bytes > 0 ? Math.round(bytes) : null;
 }
 
@@ -1103,7 +1104,7 @@ async function fetchAddonStreams(env: Env, compositeId: string, season: number, 
       const hints = isRecord(stream.behaviorHints) ? stream.behaviorHints : {};
       const combined = [name, title, description].join(' ');
       const rawFilename = [title, description, name].find((value) => value.trim()) ?? (addon.name + ' Stream');
-      const filename = rawFilename.split(/\r?\n/, 1)[0].trim().slice(0, 300) || (addon.name + ' Stream');
+      const filename = (rawFilename.split(/\r?\n/, 1)[0] ?? '').trim().slice(0, 300) || (addon.name + ' Stream');
       const host = new URL(url).hostname.replace(/^www\./, '').split('.')[0] || addon.name;
       const label = (name.split(/\r?\n/).map((value) => value.trim()).find(Boolean) || host).slice(0, 160);
       const bytes = addonStreamSize(combined, hints.videoSize);
