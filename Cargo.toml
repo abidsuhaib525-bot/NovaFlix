@@ -97,5 +97,7 @@ lto = true
 codegen-units = 1
 strip = true
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
-mimalloc = "0.1.52"
+
+[dev-dependencies]
+# Used by filesystem and API tests for isolated temporary directories.
+tempfile = "3.17.1"
