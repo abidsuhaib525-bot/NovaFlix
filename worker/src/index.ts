@@ -1292,7 +1292,9 @@ app.get('/api/addons/catalog', async (c) => {
       ? item.name.trim()
       : typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Unknown';
     const itemType = typeof item.type === 'string' ? item.type.toLowerCase() : type;
-    const isSeries = ['series', 'tv', 'anime'].includes(itemType);
+    const itemMediaType = ['series', 'tv', 'anime'].includes(itemType) ? 'series'
+      : itemType === 'movie' ? 'movie' : null;
+    if (!itemMediaType || itemMediaType !== type) return [];
     const rawYear = [item.releaseInfo, item.year, item.released].find((value) =>
       typeof value === 'string' || typeof value === 'number');
     const yearMatch = rawYear === undefined ? null : String(rawYear).match(/\d{4}/);
@@ -1301,7 +1303,7 @@ app.get('/api/addons/catalog', async (c) => {
     return [{
       id: { provider: 'addons', value: `${isSeries ? 'series' : 'movie'}:${id}` },
       title: name,
-      media_type: isSeries ? 'series' : 'movie',
+      media_type: itemMediaType,
       year: yearMatch?.[0] ?? null,
       poster_url: poster,
       season_count: null,
