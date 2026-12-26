@@ -1309,7 +1309,7 @@ app.get('/api/addons/catalog', async (c) => {
     const poster = typeof item.poster === 'string' ? item.poster
       : typeof item.cover === 'string' ? item.cover : null;
     return [{
-      id: { provider: 'addons', value: `${isSeries ? 'series' : 'movie'}:${id}` },
+      id: { provider: 'addons', value: `${itemMediaType}:${id}` },
       title: name,
       media_type: itemMediaType,
       year: yearMatch?.[0] ?? null,
