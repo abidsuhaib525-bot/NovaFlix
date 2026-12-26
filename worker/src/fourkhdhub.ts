@@ -316,7 +316,8 @@ export function parseFourKHdHubReleases(html: string, base: URL, season: number,
     });
     if (!mirrors.length) continue;
     const key = filename.toLowerCase().replace(/[^a-z0-9]/g,'');
-    const sizeText = [...classBlocks(block, 'badge-size'), ...classBlocks(block, 'badge')].map(textContent).find(v => sizeBytes(v) !== null) ?? '';
+    const sizeCandidates = classBlocks(block, 'badge-size').concat(classBlocks(block, 'badge')).map((part) => textContent(part));
+    const sizeText = sizeCandidates.find((candidate) => sizeBytes(candidate) !== null) || '';
     const existing = grouped.get(key);
     if (existing) {
       for (const mirror of mirrors) if (!existing.mirrors.some(m=>m.resolver_url===mirror.resolver_url)) existing.mirrors.push(mirror);
