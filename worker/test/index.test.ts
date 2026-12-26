@@ -1077,7 +1077,7 @@ describe('NovaFlix Worker API', () => {
     const providers = await before.json() as Array<{ kind: string; enabled: boolean; available: boolean }>;
     expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: false, available: false });
     expect(providers.find((item) => item.kind === 'dramachi')).toMatchObject({ enabled: true, available: true });
-    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: false, available: false });
+    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: true, available: true });
     expect(providers.find((item) => item.kind === 'addons')).toMatchObject({ enabled: false, available: true });
     expect(providers.find((item) => item.kind === 'bdix_circleftp')).toMatchObject({ enabled: false, available: false });
 
@@ -1092,7 +1092,7 @@ describe('NovaFlix Worker API', () => {
   });
 
 
-  it('normalizes stale unavailable provider flags from legacy settings', async () => {
+  it('normalizes unavailable provider flags while preserving migrated 4KHDHub settings', async () => {
     const legacy = JSON.stringify({
       active_provider: 'moviebox',
       moviebox_enabled: true,
@@ -1109,7 +1109,7 @@ describe('NovaFlix Worker API', () => {
     await expect(settingsResponse.json()).resolves.toMatchObject({
       active_provider: 'dramachi',
       moviebox_enabled: false,
-      fourkhdhub_enabled: false,
+      fourkhdhub_enabled: true,
       dramachi_enabled: true,
     });
     const providersResponse = await request('/api/providers', {}, env);
