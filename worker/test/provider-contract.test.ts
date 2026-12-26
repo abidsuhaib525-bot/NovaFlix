@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
+import { extractGreenMotorsTarget } from '../src/fourkhdhub';
 
 function env(dramachiAuthorized = true) {
   const values = new Map<string, string>();
@@ -145,6 +146,26 @@ describe('API wire contract: providers', () => {
         mirrors:[{resolver_url:'https://files.example.com/film.mkv',direct_file:true}],
       }]);
     } finally { globalThis.fetch=originalFetch; }
+  });
+
+
+  it('decodes GreenMotors nested payloads and rejects malformed or unsafe targets', () => {
+    const encode = (value: string) => btoa(unescape(encodeURIComponent(value)));
+    const rot13 = (value: string) => value.replace(/[a-zA-Z]/g, (character) => {
+      const code = character.charCodeAt(0), base = code >= 97 ? 97 : 65;
+      return String.fromCharCode(base + ((code - base + 13) % 26));
+    });
+    const target = 'https://hubcloud.ist/drive/abc123';
+    const payload = encode(encode(rot13(encode(JSON.stringify({ o: encode(target) })))));
+    const html = `<script> s('o','${payload}'); </script>`;
+
+    expect(extractGreenMotorsTarget(html)).toBe(target);
+    expect(extractGreenMotorsTarget('<script>s(\'x\',\'not-a-payload\')</script>')).toBeNull();
+
+    const unsafeTarget = 'http://localhost/private';
+    const unsafePayload = encode(encode(rot13(encode(JSON.stringify({ o: encode(unsafeTarget) })))));
+    expect(extractGreenMotorsTarget(`<script>s('o','${unsafePayload}')</script>`)).toBeNull();
+    expect(extractGreenMotorsTarget('x'.repeat(2 * 1024 * 1024 + 1))).toBeNull();
   });
 
   it('classifies only known HubCloud domains as resolver links', async () => {
