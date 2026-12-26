@@ -160,6 +160,9 @@ describe('API wire contract: providers', () => {
     const html = `<script> s('o','${payload}'); </script>`;
 
     expect(extractGreenMotorsTarget(html)).toBe(target);
+    const rustFixture = "Y214WE0xWjNZbXRhVUdwMmIxQldObFo2ZFRCeFZVOXRRbmxxYVV0UU9XRndla2w1YjNveGFYRlVPV3h3YkRWM2IxVkpka3RRT1dKdk1qRjViMVJUYUUxVVNXeExVRGgyV1ZCWGFWWjNZblpNU0hWR1dsUkJWa2RIVFZweVIzbHBUVk54V0c1NlYxVkNSMU51UkcxSmFreHRRVVZ4ZVdOV1JtRlBlRzlKU1RKTWJVRkNjbnBCYUVwaGVYbHZlWGswU25vMWVISktXbTFIZDFaMmMwUTlQUT09";
+    const rustFixtureHtml = `<script>s('o','${rustFixture}',180000);</script>`;
+    expect(extractGreenMotorsTarget(rustFixtureHtml)).toBe('https://hubcloud.ist/drive/sssrvrzv1fwrssv');
     expect(extractGreenMotorsTarget('<script>s(\'x\',\'not-a-payload\')</script>')).toBeNull();
 
     const unsafeTarget = 'http://localhost/private';
