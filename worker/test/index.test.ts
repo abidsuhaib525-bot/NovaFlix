@@ -96,6 +96,92 @@ describe('NovaFlix Worker API', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('searches enabled Stremio addons and maps movie and series metadata into catalog items', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://search-addon.example/base/manifest.json',
+      name: 'Search Addon',
+      version: '1.0.0',
+      description: null,
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: false,
+      provides_stream: false,
+      id_prefixes: [],
+      types: ['movie', 'series'],
+    }]));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toContain('/catalog/');
+      expect(url).toContain('/top/search=hello%20world.json');
+      expect(init?.redirect).toBe('manual');
+      if (url.includes('/catalog/movie/')) {
+        return new Response(JSON.stringify({ metas: [
+          { id: 'tt100', type: 'movie', name: 'Example Film', releaseInfo: '2024-01-01', poster: 'https://images.example.com/film.jpg' },
+          { id: 'bad-type', type: 'series', name: 'Wrong Type' },
+          { id: 'tt101', type: 'movie', title: 'Duplicate Film', year: 2023 },
+        ] }), { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ items: [
+        { id: 'tt200', type: 'series', name: 'Example Series', year: 2021, cover: 'https://images.example.com/series.jpg' },
+        { id: 'tt100', type: 'movie', name: 'Duplicate Across Types' },
+      ] }), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await request('/api/search?provider=addons&q=hello%20world', {}, env);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      {
+        id: { provider: 'addons', value: 'movie:tt100' },
+        title: 'Example Film',
+        media_type: 'movie',
+        year: '2024',
+        poster_url: 'https://images.example.com/film.jpg',
+        season_count: null,
+      },
+      {
+        id: { provider: 'addons', value: 'movie:tt101' },
+        title: 'Duplicate Film',
+        media_type: 'movie',
+        year: '2023',
+        poster_url: null,
+        season_count: null,
+      },
+      {
+        id: { provider: 'addons', value: 'series:tt200' },
+        title: 'Example Series',
+        media_type: 'series',
+        year: '2021',
+        poster_url: 'https://images.example.com/series.jpg',
+        season_count: null,
+      },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns no addon search results without making upstream requests when the provider has no search catalogs', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://metadata-only.example/manifest.json',
+      name: 'Metadata Only',
+      version: null,
+      description: null,
+      enabled: true,
+      provides_catalog: false,
+      provides_meta: false,
+      provides_stream: true,
+      id_prefixes: [],
+      types: [],
+    }]));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await request('/api/search?provider=addons&q=anything', {}, env);
+    expect(response.status).toBe(503);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('proxies Stremio stream discovery and maps safe direct streams to frontend releases', async () => {
     const env = testEnv();
     await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
