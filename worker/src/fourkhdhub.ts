@@ -160,7 +160,7 @@ function classText(html: string, className: string): string | null {
 }
 
 function metadata(html: string, label: string): string | null {
-  const blocks = html.match(/<[^>]*class=["'][^"']*\\bmetadata-item\\b[^"']*["'][^>]*>[\\s\\S]*?<\\/[^>]+>/gi) ?? [];
+  const blocks = html.match(/<[^>]*class=["'][^"']*\bmetadata-item\b[^"']*["'][^>]*>[\s\S]*?<\/[^>]+>/gi) ?? [];
   for (const block of blocks) {
     if (classText(block, 'metadata-label') === label) return classText(block, 'metadata-value');
   }
@@ -168,7 +168,7 @@ function metadata(html: string, label: string): string | null {
 }
 
 function safePageUrl(base: URL, id: string): URL {
-  if (!id.startsWith('/') || id.startsWith('//') || id.length > 512 || /[\\r\\n]/.test(id)) {
+  if (!id.startsWith('/') || id.startsWith('//') || id.length > 512 || /[\r\n]/.test(id)) {
     throw new Error('invalid 4KHDHub media identifier');
   }
   const url = new URL(id, base);
@@ -177,11 +177,11 @@ function safePageUrl(base: URL, id: string): URL {
 }
 
 function firstYear(value: string | null): string | null {
-  return value?.match(/(?:^|\\D)((?:19|20)\\d{2})(?:\\D|$)/)?.[1] ?? null;
+  return value?.match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/)?.[1] ?? null;
 }
 
 function parseEpisode(value: string): { season: number; episode: number } | null {
-  const match = value.match(/\\bS(\\d{1,3})E(\\d{1,4})\\b/i);
+  const match = value.match(/\bS(\d{1,3})E(\d{1,4})\b/i);
   if (!match) return null;
   const season = Number(match[1]), episode = Number(match[2]);
   return season > 0 && episode > 0 ? { season, episode } : null;
@@ -190,8 +190,8 @@ function parseEpisode(value: string): { season: number; episode: number } | null
 function safeMirror(value: string, base: URL): string | null {
   try {
     const url = new URL(value, base);
-    const host = url.hostname.toLowerCase().replace(/\\.$/, '');
-    const ipLiteral = host.includes(':') || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host);
+    const host = url.hostname.toLowerCase().replace(/\.$/, '');
+    const ipLiteral = host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
     if (url.protocol !== 'https:' || !host || ipLiteral || url.username || url.password ||
         (url.port && url.port !== '443') || host === 'localhost' || host.endsWith('.localhost') ||
         host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.home.arpa') ||
@@ -203,19 +203,19 @@ function safeMirror(value: string, base: URL): string | null {
 
 function quality(value: string): string | null {
   const upper = value.toUpperCase();
-  if (/\\b(?:2160P|4K|UHD)\\b/.test(upper)) return '2160p';
-  if (/\\b(?:1080P|FHD)\\b/.test(upper)) return '1080p';
-  if (/\\b720P\\b/.test(upper)) return '720p';
-  if (/\\b480P\\b/.test(upper)) return '480p';
+  if (/\b(?:2160P|4K|UHD)\b/.test(upper)) return '2160p';
+  if (/\b(?:1080P|FHD)\b/.test(upper)) return '1080p';
+  if (/\b720P\b/.test(upper)) return '720p';
+  if (/\b480P\b/.test(upper)) return '480p';
   return null;
 }
 
 function codec(value: string): string | null {
   const upper = value.toUpperCase();
-  if (/\\bAV1\\b/.test(upper)) return 'AV1';
-  if (/H\\.?265|X265|HEVC/.test(upper)) return 'H.265';
-  if (/H\\.?264|X264|AVC/.test(upper)) return 'H.264';
-  if (/\\bREMUX\\b/.test(upper)) return 'REMUX';
+  if (/\bAV1\b/.test(upper)) return 'AV1';
+  if (/H\.?265|X265|HEVC/.test(upper)) return 'H.265';
+  if (/H\.?264|X264|AVC/.test(upper)) return 'H.264';
+  if (/\bREMUX\b/.test(upper)) return 'REMUX';
   return null;
 }
 
@@ -227,7 +227,7 @@ function language(value: string): string | null {
 }
 
 function sizeBytes(value: string): number | null {
-  const match = value.match(/(\\d+(?:\\.\\d+)?)\\s*(GB|MB|KB|TB)\\b/i);
+  const match = value.match(/(\d+(?:\.\d+)?)\s*(GB|MB|KB|TB)\b/i);
   if (!match) return null;
   const units: Record<string, number> = { KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
   const bytes = Number(match[1]) * units[match[2].toUpperCase()];
@@ -241,19 +241,20 @@ export async function fetchFourKHdHubPage(id: string, configuredBase?: string): 
 }
 
 export function parseFourKHdHubDetails(id: string, html: string, base: URL): MediaDetails {
+  const h1 = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
   const rawTitle = classText(html, 'movie-title') ??
-    html.match(/<h1\\b[^>]*>([\\s\\S]*?)<\\/h1>/i)?.[1] && textContent(html.match(/<h1\\b[^>]*>([\\s\\S]*?)<\\/h1>/i)?.[1] ?? '') ||
-    html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i)?.[1] ||
+    (h1 ? textContent(h1) : null) ??
+    html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["']([^"']+)["']/i)?.[1] ??
     html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:title["']/i)?.[1];
   if (!rawTitle) throw new Error('4KHDHub title missing');
-  const title = rawTitle.replace(/\\s*\\(?(?:19|20)\\d{2}\\)?\\s*$/, '').trim();
+  const title = rawTitle.replace(/\s*\(?(?:19|20)\d{2}\)?\s*$/, '').trim();
   const isSeries = id.includes('-series-');
   const desc = classText(html, 'content-section') ?? html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i)?.[1] ?? null;
   const posterRaw = html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/i)?.[1] ??
     html.match(/<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']/i)?.[1];
   let poster: string | null = null;
   if (posterRaw) { try { const u = new URL(decodeHtml(posterRaw), base); if (u.protocol === 'https:' && u.origin === base.origin) poster = u.toString(); } catch {} }
-  const episodeBlocks = html.match(/<[^>]*class=["'][^"']*\\bepisode-download-item\\b[^"']*["'][^>]*>[\\s\\S]*?<\\/[^>]+>/gi) ?? [];
+  const episodeBlocks = html.match(/<[^>]*class=["'][^"']*\bepisode-download-item\b[^"']*["'][^>]*>[\s\S]*?<\/[^>]+>/gi) ?? [];
   const seasonsMap = new Map<number, Set<number>>();
   for (const block of episodeBlocks) {
     const file = classText(block, 'episode-file-title') ?? '';
@@ -265,7 +266,7 @@ export function parseFourKHdHubDetails(id: string, html: string, base: URL): Med
     number, episodes:[...episodes].sort((a,b)=>a-b).map(n=>({season:number,number:n,title:null,overview:null}))
   }));
   const posterUrl = poster;
-  const rawGenres = html.match(/<[^>]*class=["'][^"']*\\bbadge-outline\\b[^"']*["'][^>]*>[\\s\\S]*?<\\/[^>]+>/gi) ?? [];
+  const rawGenres = html.match(/<[^>]*class=["'][^"']*\bbadge-outline\b[^"']*["'][^>]*>[\s\S]*?<\/[^>]+>/gi) ?? [];
   const genres = rawGenres.map(block=>textContent(block)).filter(v=>/^(action|adventure|animation|comedy|crime|documentary|drama|family|fantasy|history|horror|music|mystery|romance|science fiction|sci-fi|thriller|war|western)$/i.test(v));
   const releaseYear = firstYear(metadata(html,'Release:')) ?? firstYear(metadata(html,'Last Air:')) ?? firstYear(rawTitle);
   return {
@@ -279,14 +280,14 @@ export function parseFourKHdHubDetails(id: string, html: string, base: URL): Med
 
 export function parseFourKHdHubReleases(html: string, base: URL, season: number, episode: number): Release[] {
   const selector = season > 0 ? 'episode-download-item' : 'download-item';
-  const blocks = html.match(new RegExp(`<[^>]*class=["'][^"']*\\\\b${selector}\\\\b[^"']*["'][^>]*>[\\s\\S]*?<\\\\/[^>]+>`, 'gi')) ?? [];
+  const blocks = html.match(new RegExp(`<[^>]*class=["'][^"']*\\b${selector}\\b[^"']*["'][^>]*>[\s\S]*?<\\/[^>]+>`, 'gi')) ?? [];
   const grouped = new Map<string, Release>();
   for (const block of blocks) {
     const filename = classText(block, season > 0 ? 'episode-file-title' : 'file-title') ?? '';
     if (!filename || /\\.zip$/i.test(filename) || /complete season|season pack/i.test(filename)) continue;
     const ep = parseEpisode(filename);
     if (season > 0 && (ep?.season !== season || ep?.episode !== episode)) continue;
-    const mirrors = (block.match(/<a\\b[^>]*>/gi) ?? []).flatMap(tag => {
+    const mirrors = (block.match(/<a\b[^>]*>/gi) ?? []).flatMap(tag => {
       const href = attr(tag,'href');
       const url = href ? safeMirror(href,base) : null;
       if (!url) return [];
