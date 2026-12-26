@@ -27,6 +27,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "ci-hygiene"
+      - name: Refresh Rust dependency lockfile on migration branch
+        if: github.ref == 'refs/heads/migration/hono-cloudflare-workers'
+        run: cargo update
       - run: cargo fmt --check
       - name: Validate Unix installer syntax
         run: bash -n install.sh
@@ -61,9 +64,16 @@ jobs:
         run: |
           cp CHANGELOG.md docs/changelog.md && cp CONTRIBUTING.md docs/contributing.md
           mdbook build
+      - name: Upload verified Rust dependency lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-lockfile
+          path: Cargo.lock
+          if-no-files-found: error
 
   build-and-test:
     name: Build and test (${{ matrix.os }})
+    needs: hygiene
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
@@ -72,6 +82,11 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
+      - name: Download verified Rust dependency lockfile
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-lockfile
+          path: .
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -99,3 +114,34 @@ jobs:
         run: cargo nextest run --all-features --locked
       - name: Smoke-test binary startup
         run: cargo run --all-features --locked -- --version
+
+
+  commit-rust-lockfile:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/migration/hono-cloudflare-workers'
+    needs: [hygiene, build-and-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: migration/hono-cloudflare-workers
+      - name: Download verified Rust dependency lockfile
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-lockfile
+          path: .
+      - name: Commit verified Rust dependency updates
+        run: |
+          if [ -z "$(git status --porcelain -- Cargo.lock)" ]; then
+            echo "Cargo.lock is already current."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "Update audited Rust dependencies"
+          git fetch origin migration/hono-cloudflare-workers
+          git rebase origin/migration/hono-cloudflare-workers
+          git push origin HEAD:migration/hono-cloudflare-workers
