@@ -160,8 +160,7 @@ function classText(html: string, className: string): string | null {
 }
 
 function classBlocks(html: string, className: string): string[] {
-  const escaped = className.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&');
-  const opening = new RegExp(`<([a-z][\\w:-]*)\\b(?=[^>]*\\bclass=["'][^"']*\\b${escaped}\\b)[^>]*>`, 'gi');
+  const opening = new RegExp(`<([a-z][\\w:-]*)\\b(?=[^>]*\\bclass=["'][^"']*\\b${className}\\b)[^>]*>`, 'gi');
   const blocks: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = opening.exec(html)) !== null) {
