@@ -75,6 +75,7 @@ Configure these in the Cloudflare Worker settings or Wrangler environment:
 - `PLAYBACK_ALLOWED_HOSTS`: comma-separated exact HTTPS hostnames approved by the owner for generic playback. Leave unset until the owner has confirmed source authorization; session creation fails closed without it. Do not use wildcards.
 - `DRAMACHI_AUTHORIZED`: set to literal `true` only after confirming the source is authorized; otherwise Dramachi search/details stay disabled.
 - `DRAMACHI_API_URL`: optional HTTPS API origin for the Dramachi adapter.
+- `FOURKHDHUB_BASE_URL`: optional HTTPS base URL for the 4KHDHub search adapter; defaults to the existing Rust provider's configured public site.
 - `MEDIA_WORKER_URL`: HTTPS origin of the separately hosted media service.
 - `MEDIA_WORKER_TOKEN`: secret used to authenticate to that service.
 - `CF_ACCESS_ISSUER` and `CF_ACCESS_AUD`: Cloudflare Access issuer and application audience.
