@@ -77,6 +77,14 @@ describe('private media worker proxy', () => {
     expect(invalidPath.status).toBe(400);
     expect(invalidMethod.status).toBe(400);
     expect(wrongVerb.status).toBe(400);
+    for (const path of [
+      '/api/downloads/task%2Fother/file',
+      '/api/downloads/task.with.dot/file',
+      `/api/downloads/${'a'.repeat(129)}/file`,
+    ]) {
+      const rejected = await proxyMediaWorkerRequest(makeRequest(path), env, 'req');
+      expect(rejected.status).toBe(400);
+    }
     expect(upstream).not.toHaveBeenCalled();
   });
 
