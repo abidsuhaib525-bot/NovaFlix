@@ -187,6 +187,79 @@ describe('NovaFlix Worker API', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects addon catalog type mismatches and cancels oversized upstream bodies', async () => {
+    const env = testEnv();
+    const addon = {
+      manifest_url: 'https://addons.example/manifest.json',
+      name: 'Movies Only',
+      version: null,
+      description: null,
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: false,
+      provides_stream: false,
+      id_prefixes: [],
+      types: ['movie'],
+    };
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([addon]));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const wrongType = await request('/api/addons/catalog?manifest=' +
+      encodeURIComponent(addon.manifest_url) + '&type=series&id=top', {}, env);
+    expect(wrongType.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const cancelBody = vi.fn();
+    const oversizedBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1])); },
+      cancel: cancelBody,
+    });
+    fetchMock.mockResolvedValueOnce(new Response(oversizedBody, {
+      headers: { 'content-length': String(1024 * 1024 + 1) },
+    }));
+    const oversized = await request('/api/addons/catalog?manifest=' +
+      encodeURIComponent(addon.manifest_url) + '&type=movie&id=top', {}, env);
+    expect(oversized.status).toBe(502);
+    expect(cancelBody).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps addon catalog items and accepts the items response shape', async () => {
+    const env = testEnv();
+    const addon = {
+      manifest_url: 'https://addons.example/manifest.json',
+      name: 'Example Catalog',
+      version: null,
+      description: null,
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: false,
+      provides_stream: false,
+      id_prefixes: [],
+      types: ['movie'],
+    };
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([addon]));
+    const metas = Array.from({ length: 105 }, (_, index) => ({
+      id: `tt${index}`,
+      type: 'movie',
+      name: `Film ${index}`,
+    }));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items: metas }))));
+    const response = await request('/api/addons/catalog?manifest=' +
+      encodeURIComponent(addon.manifest_url) + '&type=movie&id=top', {}, env);
+    expect(response.status).toBe(200);
+    const items = await response.json() as unknown[];
+    expect(items).toHaveLength(100);
+    expect(items[0]).toMatchObject({
+      id: { provider: 'addons', value: 'movie:tt0' },
+      title: 'Film 0',
+      media_type: 'movie',
+    });
+    expect(items[99]).toMatchObject({
+      id: { provider: 'addons', value: 'movie:tt99' },
+    });
+  });
+
   it('does not follow addon manifest redirects', async () => {
     const env = testEnv();
     const fetchMock = vi.fn(async () => new Response(null, {
