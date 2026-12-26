@@ -188,9 +188,10 @@ describe('API wire contract: providers', () => {
       'https://cdn.example.net/video.mkv',
       'https://pixeldrain.com/api/file/abc_123?download',
       'https://pixeldrain.dev/api/file/script_42?download',
+      'https://unknown.example.net/file.mkv',
       'https://hubcloud.attacker.com/drive/evil',
     ]);
-    expect(candidates.map((candidate) => candidate.priority)).toEqual([0, 2, 2, 4]);
+    expect(candidates.map((candidate) => candidate.priority)).toEqual([0, 2, 2, 4, 4]);
   });
 
   it('rejects unsafe Watch Online targets and caps candidate extraction', () => {
