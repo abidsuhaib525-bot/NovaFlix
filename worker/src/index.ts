@@ -819,6 +819,7 @@ app.get('/api/search', async (c) => {
     if (!Number.isSafeInteger(page) || page < 1 || page > 1000) {
       return jsonError(400, 'bad_request', 'page must be a whole number between 1 and 1000.');
     }
+    if (page !== 1) return notImplemented('4KHDHub search pagination');
     try {
       const items = await searchFourKHdHub(query, c.env.FOURKHDHUB_BASE_URL);
       return c.json(items);
