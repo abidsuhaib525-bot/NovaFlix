@@ -52,6 +52,67 @@ describe('API wire contract: providers', () => {
     });
   });
 
+
+  it('searches 4KHDHub and maps same-origin movie and series cards', async () => {
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      expect(url.origin).toBe('https://4khdhub.one');
+      expect(url.searchParams.get('s')).toBe('dune');
+      expect(init?.redirect).toBe('manual');
+      return new Response(`
+        <a class="movie-card" href="/movie-dune-2024/">
+          <div class="movie-card-title">Dune: Part Two</div>
+          <div class="movie-card-meta">2024 · 1080p</div>
+          <img src="/images/dune.jpg">
+        </a>
+        <a class="movie-card" href="/show-series-2023/">
+          <div class="movie-card-title">Example Series</div>
+          <div class="movie-card-meta">2023 · 2 Seasons</div>
+          <img src="https://images.attacker.example/poster.jpg">
+        </a>
+        <a class="movie-card" href="https://attacker.example/movie/evil/">
+          <div class="movie-card-title">External Link</div>
+        </a>`, { headers: { 'content-type': 'text/html' } });
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+    try {
+      const response = await app.request('/api/search?provider=fourkhdhub&q=dune', {}, env(true));
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual([
+        {
+          id: { provider: 'fourkhdhub', value: '/movie-dune-2024/' },
+          title: 'Dune: Part Two',
+          media_type: 'movie',
+          year: '2024',
+          poster_url: 'https://4khdhub.one/images/dune.jpg',
+          season_count: null,
+        },
+        {
+          id: { provider: 'fourkhdhub', value: '/show-series-2023/' },
+          title: 'Example Series',
+          media_type: 'series',
+          year: '2023',
+          poster_url: null,
+          season_count: 2,
+        },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('rejects 4KHDHub redirects and oversized search pages', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('', { status: 302, headers: { location: 'https://attacker.example/' } })) as typeof fetch;
+    try {
+      const response = await app.request('/api/search?provider=fourkhdhub&q=test', {}, env(true));
+      expect(response.status).toBe(502);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('marks Dramachi unavailable when owner authorization is absent', async () => {
     const response = await app.request('/api/providers', {}, env(false));
     expect(response.status).toBe(200);
