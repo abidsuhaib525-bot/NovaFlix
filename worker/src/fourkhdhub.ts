@@ -309,11 +309,20 @@ function pixelDrainApiUrl(raw: string): string | null {
   }
 }
 
-function unwrapWatchOnlineUrl(raw: string): string | null {
+function isWatchOnlineWrapper(raw: string): boolean {
   try {
     const wrapper = new URL(raw);
     const host = wrapper.hostname.toLowerCase().replace(/\.$/, '');
-    if (!(host === 'pages.dev' || host.endsWith('.pages.dev'))) return null;
+    return (host === 'pages.dev' || host.endsWith('.pages.dev')) && wrapper.searchParams.has('u');
+  } catch {
+    return false;
+  }
+}
+
+function unwrapWatchOnlineUrl(raw: string): string | null {
+  try {
+    if (!isWatchOnlineWrapper(raw)) return null;
+    const wrapper = new URL(raw);
     const encoded = wrapper.searchParams.get('u');
     if (!encoded || encoded.length > 8192) return null;
     const decoded = decodeBase64Utf8(encoded);
@@ -355,7 +364,9 @@ export function extractHubCloudCandidates(
   const candidates: HubCloudCandidate[] = [];
   const seen = new Set<string>();
   const add = (raw: string, label: string) => {
-    const unwrapped = unwrapWatchOnlineUrl(raw);
+    const wrapped = isWatchOnlineWrapper(raw);
+    const unwrapped = wrapped ? unwrapWatchOnlineUrl(raw) : null;
+    if (wrapped && !unwrapped) return;
     const safe = unwrapped ?? safeMirror(raw, new URL('https://4khdhub.one/'));
     if (!safe) return;
     const normalized = pixelDrainApiUrl(safe) ?? safe;
