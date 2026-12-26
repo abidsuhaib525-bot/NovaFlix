@@ -91,8 +91,12 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Implement history progress and mark-watched endpoints on the Worker.
 - [x] Port the Dramachi search request and map its results to the shared catalog contract; keep it disabled until `DRAMACHI_AUTHORIZED=true` is explicitly configured.
 - [x] Port Dramachi title metadata, language variants, and season episode listings; enforce the same explicit authorization gate.
-- [ ] Port remaining provider clients: MovieBox signing/session flow, 4KHDHub
-      detail/release parsing and mirror resolution, and BDIX CircleFTP/DhakaFlix.
+- [ ] Port live provider clients: MovieBox signed upstream requests, visitor-session
+      lifecycle, H5 fallback, and route wiring; 4KHDHub mirror resolution; and BDIX
+      CircleFTP/DhakaFlix network-side service integration.
+- [x] Add and test MovieBox JSON response adapters for search, metadata, seasons,
+      episodes, audio variants, resource releases, and subtitles. This is parser-only;
+      MovieBox remains unavailable until its signed client/session flow is ported.
 - [x] Port the 4KHDHub details and release adapters, including series episode
       grouping, metadata extraction, filename quality/codec/language/size parsing,
       and bounded same-origin page fetches. External mirror links are constrained
