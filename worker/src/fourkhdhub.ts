@@ -259,7 +259,7 @@ function rot13(value: string): string {
 // Base64 -> JSON.o -> Base64 decoding, but never fetches the decoded URL.
 export function extractGreenMotorsTarget(html: string): string | null {
   if (html.length > MAX_HTML_BYTES) return null;
-  const match = html.match(/\\bs\\(\\s*(['"])o\\1\\s*,\\s*(['"])([A-Za-z0-9+/=]+)\\2/);
+  const match = html.match(/\bs\(\s*(['"])o\1\s*,\s*(['"])([A-Za-z0-9+/=]+)\2/);
   const payload = match?.[3];
   if (!payload) return null;
 
