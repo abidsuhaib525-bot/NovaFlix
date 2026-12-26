@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { isAccessEmailAllowed, verifyCloudflareAccessJwt } from './access';
 import { handlePlaybackProxyRequest } from './playback-handler';
+import { searchFourKHdHub } from './fourkhdhub';
 import type { PlaybackSessionRecord } from './playback-session';
 
 type StoredValue = string | ArrayBuffer;
@@ -40,6 +41,7 @@ interface Env {
   MEDIA_WORKER_TOKEN?: string;
   APP_ORIGIN?: string;
   DRAMACHI_API_URL?: string;
+  FOURKHDHUB_BASE_URL?: string;
   DRAMACHI_AUTHORIZED?: string;
   TV_ALLOWED_HOSTS?: string;
   TV_STREAM_ALLOWED_HOSTS?: string;
@@ -568,7 +570,7 @@ app.get('/api/health', (c) => c.json({
 // ports/adapters before these routes can return production data.
 const PROVIDERS = [
   { kind: 'moviebox', label: 'MovieBox', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: true, supports_homepage: true } },
-  { kind: 'fourkhdhub', label: '4KHDHub', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
+  { kind: 'fourkhdhub', label: '4KHDHub', available: true, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'dramachi', label: 'Dramachi', available: false, capabilities: { supports_search: true, supports_pagination: true, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'bdix_circleftp', label: 'CircleFTP (BDIX)', available: false, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
   { kind: 'bdix_dhakaflix', label: 'DhakaFlix (BDIX)', available: false, capabilities: { supports_search: true, supports_pagination: false, supports_series: true, supports_subtitles: false, supports_homepage: false } },
@@ -810,6 +812,20 @@ app.get('/api/search', async (c) => {
     if (query.length > 200) return jsonError(400, 'bad_request', 'Search query must be 200 characters or fewer.');
     const result = await fetchAddonSearch(c.env, query);
     return c.json(result.body, result.status as 200);
+  }
+  if (provider === 'fourkhdhub') {
+    if (!query) return c.json([]);
+    if (query.length > 200) return jsonError(400, 'bad_request', 'Search query must be 200 characters or fewer.');
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000) {
+      return jsonError(400, 'bad_request', 'page must be a whole number between 1 and 1000.');
+    }
+    try {
+      const items = await searchFourKHdHub(query, c.env.FOURKHDHUB_BASE_URL);
+      return c.json(items);
+    } catch (error) {
+      console.error('4KHDHub search failed:', error instanceof Error ? error.message : 'unknown error');
+      return jsonError(502, 'upstream', '4KHDHub search is temporarily unavailable.');
+    }
   }
   if (provider !== 'dramachi') return notImplemented(`Search for ${provider}`);
   if (!query) return c.json([]);
