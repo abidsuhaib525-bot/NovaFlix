@@ -973,8 +973,13 @@ describe('NovaFlix Worker API', () => {
   });
 
 
-  it('keeps DASH manifests disabled until safe reference rewriting exists', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL) => new Response('<MPD />', {
+  it('keeps DASH manifests disabled and cancels the unused upstream body', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('<MPD />')); },
+      cancel() { cancelled = true; },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL) => new Response(body, {
       status: 200, headers: { 'content-type': 'application/dash+xml' },
     })));
     const streamSource = 'https://streams.example.org/live/master.mpd';
@@ -982,6 +987,7 @@ describe('NovaFlix Worker API', () => {
       TV_STREAM_ALLOWED_HOSTS: 'streams.example.org', TV_SESSION_SECRET,
     });
     expect(response.status).toBe(501);
+    expect(cancelled).toBe(true);
   });
 
   it('rejects redirects from approved TV stream hosts instead of following them', async () => {
