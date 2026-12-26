@@ -155,7 +155,7 @@ async function fetchHtml(url: URL): Promise<string> {
 function classText(html: string, className: string): string | null {
   const escaped = className.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = html.match(new RegExp(`<[^>]*class=["'][^"']*\\b${escaped}\\b[^"']*["'][^>]*>([\\s\\S]*?)<\\/[^>]+>`, 'i'));
-  const value = match ? textContent(match[1]) : '';
+  const value = match ? textContent(match[1] ?? '') : '';
   return value || null;
 }
 
@@ -248,7 +248,9 @@ function sizeBytes(value: string): number | null {
   const match = value.match(/(\d+(?:\.\d+)?)\s*(GB|MB|KB|TB)\b/i);
   if (!match) return null;
   const units: Record<string, number> = { KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
-  const bytes = Number(match[1]) * units[match[2].toUpperCase()];
+  const multiplier = units[match[2]?.toUpperCase() ?? ''];
+  if (!multiplier) return null;
+  const bytes = Number(match[1] ?? 0) * multiplier;
   return Number.isSafeInteger(Math.round(bytes)) ? Math.round(bytes) : null;
 }
 
