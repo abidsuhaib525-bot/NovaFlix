@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
-import { extractGreenMotorsTarget } from '../src/fourkhdhub';
+import { extractGreenMotorsTarget, extractHubCloudCandidates } from '../src/fourkhdhub';
 
 function env(dramachiAuthorized = true) {
   const values = new Map<string, string>();
@@ -166,6 +166,36 @@ describe('API wire contract: providers', () => {
     const unsafePayload = encode(encode(rot13(encode(JSON.stringify({ o: encode(unsafeTarget) })))));
     expect(extractGreenMotorsTarget(`<script>s('o','${unsafePayload}')</script>`)).toBeNull();
     expect(extractGreenMotorsTarget('x'.repeat(2 * 1024 * 1024 + 1))).toBeNull();
+  });
+
+
+  it('extracts and ranks bounded HubCloud candidates without fetching them', () => {
+    const wrapperTarget = 'https://cdn.example.net/video.mkv';
+    const wrapped = \`https://watcher.pages.dev/?u=\${btoa(wrapperTarget)}\`;
+    const html = \`
+      <a href="https://unknown.example.net/file.mkv">Unknown mirror</a>
+      <a href="https://pixeldrain.com/u/abc_123">PixelDrain</a>
+      <a href="\${wrapped}">Watch Online</a>
+      <a href="https://hubcloud.attacker.com/drive/evil">Deceptive host</a>
+      <script>const x = "https://pixeldrain.dev/u/script_42";</script>
+    \`;
+    const candidates = extractHubCloudCandidates(html);
+    expect(candidates.map((candidate) => candidate.url)).toEqual([
+      'https://cdn.example.net/video.mkv',
+      'https://pixeldrain.com/api/file/abc_123?download',
+      'https://hubcloud.attacker.com/drive/evil',
+      'https://pixeldrain.dev/api/file/script_42?download',
+    ]);
+    expect(candidates.map((candidate) => candidate.priority)).toEqual([0, 2, 4, 2]);
+  });
+
+  it('rejects unsafe Watch Online targets and caps candidate extraction', () => {
+    const unsafe = \`https://watcher.pages.dev/?u=\${btoa('http://127.0.0.1/private')}\`;
+    expect(extractHubCloudCandidates(\`<a href="\${unsafe}">Watch Online</a>\`)).toEqual([]);
+    const links = Array.from({ length: 120 }, (_, i) =>
+      \`<a href="https://cdn.example.net/\${i}.mkv">Mirror \${i}</a>\`).join('');
+    expect(extractHubCloudCandidates(links)).toHaveLength(100);
+    expect(extractHubCloudCandidates('x'.repeat(2 * 1024 * 1024 + 1))).toEqual([]);
   });
 
   it('classifies only known HubCloud domains as resolver links', async () => {
