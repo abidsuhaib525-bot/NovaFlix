@@ -968,6 +968,180 @@ async function fetchAddonMetaDetails(env: Env, compositeId: string): Promise<{ s
   };
 }
 
+
+function addonStreamUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim() || value.length > 4096) return null;
+  try {
+    const url = new URL(value.trim());
+    const host = url.hostname.toLowerCase().replace(/\.$/, '');
+    const ipLiteral = host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+    if (url.protocol !== 'https:' || !host || ipLiteral || url.username || url.password ||
+        (url.port && url.port !== '443') ||
+        host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
+        host.endsWith('.internal') || host.endsWith('.home.arpa') || host.endsWith('.test') ||
+        host.endsWith('.invalid') || host.endsWith('.example')) return null;
+    return url.toString();
+  } catch { return null; }
+}
+
+function addonStreamHeaders(value: unknown): [string, string][] {
+  if (!isRecord(value)) return [];
+  const allowed = new Set(['user-agent', 'referer', 'origin', 'range', 'accept', 'accept-language']);
+  return Object.entries(value).flatMap(([key, raw]) => {
+    const normalized = key.toLowerCase();
+    if (!allowed.has(normalized) || typeof raw !== 'string' || raw.length > 1024 ||
+        /[\r\n]/.test(raw)) return [];
+    return [[normalized, raw] as [string, string]];
+  }).slice(0, 8);
+}
+
+function addonStreamQuality(text: string): string | null {
+  const upper = text.toUpperCase();
+  if (/\b(?:2160P|4K|UHD)\b/.test(upper)) return '2160p';
+  if (/\b(?:1080P|FHD|FULL\s?HD)\b/.test(upper)) return '1080p';
+  if (/\b720P\b/.test(upper)) return '720p';
+  if (/\b480P\b/.test(upper)) return '480p';
+  return null;
+}
+
+function addonStreamCodec(text: string): string | null {
+  const upper = text.toUpperCase();
+  if (/HEVC|X265|H\.?265/.test(upper)) return 'HEVC/x265';
+  if (/X264|H\.?264|AVC/.test(upper)) return 'AVC/x264';
+  if (/\bAV1\b/.test(upper)) return 'AV1';
+  return null;
+}
+
+function addonStreamLanguage(text: string): string | null {
+  const upper = text.toUpperCase();
+  const candidates: [RegExp, string][] = [
+    [/\bHINDI\b|\bHIN\b/, 'Hindi'], [/\bENGLISH\b|\bENG\b/, 'English'],
+    [/\bTAMIL\b/, 'Tamil'], [/\bTELUGU\b/, 'Telugu'], [/\bBENGALI\b|\bBEN\b/, 'Bengali'],
+    [/\bMALAYALAM\b/, 'Malayalam'], [/\bKANNADA\b/, 'Kannada'], [/\bURDU\b/, 'Urdu'],
+    [/\bJAPANESE\b|\bJAP\b/, 'Japanese'], [/\bKOREAN\b|\bKOR\b/, 'Korean'],
+    [/\bSPANISH\b/, 'Spanish'], [/\bFRENCH\b/, 'French'], [/\bGERMAN\b/, 'German'],
+  ];
+  const found = candidates.filter(([pattern]) => pattern.test(upper)).map(([, label]) => label);
+  if (/\bDUAL\b/.test(upper)) found.push('Dual Audio');
+  if (/\bMULTI\b/.test(upper)) found.push('Multi Audio');
+  return found.length ? [...new Set(found)].join(' + ') : null;
+}
+
+function addonStreamSize(text: string, videoSize: unknown): number | null {
+  if (typeof videoSize === 'number' && Number.isSafeInteger(videoSize) && videoSize > 0) return videoSize;
+  const match = text.match(/(?:💾\s*)?(\d+(?:\.\d+)?)\s*(TB|GB|MB)\b/i);
+  if (!match) return null;
+  const factor = match[2].toUpperCase() === 'TB' ? 1024 ** 4
+    : match[2].toUpperCase() === 'GB' ? 1024 ** 3 : 1024 ** 2;
+  const bytes = Number(match[1]) * factor;
+  return Number.isSafeInteger(Math.round(bytes)) && bytes > 0 ? Math.round(bytes) : null;
+}
+
+async function fetchAddonStreams(env: Env, compositeId: string, season: number, episode: number): Promise<{ status: number; body: unknown }> {
+  if (!storageConfigured(env)) return { status: 503, body: { kind: 'unavailable', error: 'Persistent storage is not configured.' } };
+  let addons: InstalledAddon[];
+  try {
+    const settings = await readSettings(env);
+    if (settings.addons_enabled !== true) return { status: 403, body: { kind: 'forbidden', error: 'Addons are disabled in settings.' } };
+    addons = await readInstalledAddons(env);
+  } catch {
+    return { status: 500, body: { kind: 'storage', error: 'Addon settings could not be read.' } };
+  }
+
+  const separator = compositeId.indexOf(':');
+  const mediaType = separator > 0 ? compositeId.slice(0, separator).toLowerCase() : '';
+  const rawId = separator > 0 ? compositeId.slice(separator + 1).trim() : '';
+  if (!['movie', 'series'].includes(mediaType) || !rawId || rawId.length > 1800 ||
+      (mediaType === 'movie' && (season > 0 || episode > 0)) ||
+      ((season === 0) !== (episode === 0))) {
+    return { status: 400, body: { kind: 'bad_request', error: 'A valid movie:<id> or series:<id> and a complete season/episode pair are required.' } };
+  }
+
+  const aliases = mediaType === 'series' ? ['series', 'tv', 'anime'] : ['movie'];
+  const candidates = addons.filter((addon) => addon.enabled && addon.provides_stream &&
+    (addon.types.length === 0 || addon.types.some((type) => aliases.includes(type.toLowerCase()))) &&
+    (addon.id_prefixes.length === 0 || addon.id_prefixes.some((prefix) => rawId.startsWith(prefix))));
+  if (!candidates.length) return { status: 200, body: [] };
+
+  const streamId = mediaType === 'series' && season > 0 ? rawId + ':' + season + ':' + episode : rawId;
+  const results = await Promise.all(candidates.map(async (addon) => {
+    const manifestUrl = normalizeAddonManifestUrl(addon.manifest_url);
+    if (!manifestUrl || manifestUrl !== addon.manifest_url) return [];
+    const manifest = new URL(manifestUrl);
+    const basePath = manifest.pathname.replace(/\/+manifest\.json$/i, '').replace(/\/$/, '');
+    const upstreamUrl = new URL(manifest.origin);
+    upstreamUrl.pathname = basePath + '/stream/' + mediaType + '/' + encodeURIComponent(streamId) + '.json';
+    let upstream: Response;
+    try {
+      upstream = await fetch(upstreamUrl.toString(), {
+        headers: { accept: 'application/json' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch { return []; }
+    if (upstream.status >= 300 && upstream.status < 400) {
+      try { await upstream.body?.cancel(); } catch { /* best-effort cleanup */ }
+      return [];
+    }
+    if (!upstream.ok) {
+      try { await upstream.body?.cancel(); } catch { /* best-effort cleanup */ }
+      return [];
+    }
+    const rawText = await readBoundedResponseText(upstream, 1024 * 1024);
+    if (rawText === null) return [];
+    let payload: unknown;
+    try { payload = JSON.parse(rawText); } catch { return []; }
+    const rows = Array.isArray(payload) ? payload
+      : isRecord(payload) && Array.isArray(payload.streams) ? payload.streams : [];
+    return rows.slice(0, 100).filter(isRecord).flatMap((stream) => {
+      if (isRecord(stream.behaviorHints) && stream.behaviorHints.notWebReady === true) return [];
+      const url = addonStreamUrl(stream.url);
+      if (!url) return [];
+      const name = typeof stream.name === 'string' ? stream.name.trim().slice(0, 300) : '';
+      const title = typeof stream.title === 'string' ? stream.title.trim().slice(0, 1000) : '';
+      const description = typeof stream.description === 'string' ? stream.description.trim().slice(0, 2000) : '';
+      const hints = isRecord(stream.behaviorHints) ? stream.behaviorHints : {};
+      const combined = [name, title, description].join(' ');
+      const rawFilename = [title, description, name].find((value) => value.trim()) ?? (addon.name + ' Stream');
+      const filename = rawFilename.split(/\r?\n/, 1)[0].trim().slice(0, 300) || (addon.name + ' Stream');
+      const host = new URL(url).hostname.replace(/^www\./, '').split('.')[0] || addon.name;
+      const label = (name.split(/\r?\n/).map((value) => value.trim()).find(Boolean) || host).slice(0, 160);
+      const bytes = addonStreamSize(combined, hints.videoSize);
+      const quality = addonStreamQuality(combined);
+      const codec = addonStreamCodec(combined);
+      const language = addonStreamLanguage(combined);
+      return [{
+        provider: 'addons',
+        filename,
+        quality,
+        codec,
+        language,
+        size_bytes: bytes,
+        season: season > 0 ? season : null,
+        episode: episode > 0 ? episode : null,
+        mirrors: [{
+          label: (addon.name + ' · ' + label).slice(0, 200),
+          resolver_url: url,
+          headers: addonStreamHeaders(hints.headers),
+          direct_file: true,
+        }],
+        resource_id: null,
+      }];
+    });
+  }));
+
+  const seen = new Set<string>();
+  const releases = results.flat().filter((release) => {
+    const url = release.mirrors[0]?.resolver_url ?? '';
+    if (!url || seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  });
+  const score = (quality: string | null) => quality === '2160p' ? 40 : quality === '1080p' ? 30 : quality === '720p' ? 20 : quality === '480p' ? 10 : 0;
+  releases.sort((a, b) => score(b.quality) - score(a.quality) || (b.size_bytes ?? 0) - (a.size_bytes ?? 0));
+  return { status: 200, body: releases.slice(0, 200) };
+}
+
 app.get('/api/details', async (c) => {
   const provider = (c.req.query('provider') ?? '').trim().toLowerCase();
   const id = (c.req.query('id') ?? '').trim();
@@ -1135,7 +1309,19 @@ app.get('/api/homepage/tabs', (c) => c.json(HOMEPAGE_TABS));
 app.get('/api/browse/presets', (c) => c.json(BROWSE_PRESETS));
 app.get('/api/browse/all', () => notImplemented('Browse catalog'));
 app.get('/api/browse/:preset', () => notImplemented('Browse catalog'));
-app.get('/api/streams', () => notImplemented('Stream resolution'));
+app.get('/api/streams', async (c) => {
+  const provider = (c.req.query('provider') ?? '').trim().toLowerCase();
+  const id = (c.req.query('id') ?? '').trim();
+  if (provider !== 'addons') return notImplemented('Stream resolution for ' + (provider || 'unknown provider'));
+  if (!id) return jsonError(400, 'bad_request', 'id is required.');
+  const season = Number(c.req.query('season') ?? 0);
+  const episode = Number(c.req.query('episode') ?? 0);
+  if (!Number.isSafeInteger(season) || season < 0 || !Number.isSafeInteger(episode) || episode < 0) {
+    return jsonError(400, 'bad_request', 'season and episode must be non-negative whole numbers.');
+  }
+  const result = await fetchAddonStreams(c.env, id, season, episode);
+  return c.json(result.body, result.status as 200);
+});
 app.get('/api/streams/resolutions', () => notImplemented('Resolution discovery'));
 app.get('/api/subtitles', () => notImplemented('Subtitle discovery'));
 
