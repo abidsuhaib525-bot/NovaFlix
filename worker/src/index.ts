@@ -220,6 +220,134 @@ async function writeTvSettings(env: Env, settings: TvSettings): Promise<void> {
   }
 }
 
+interface InstalledAddon {
+  manifest_url: string;
+  name: string;
+  version: string | null;
+  description: string | null;
+  enabled: boolean;
+  provides_catalog: boolean;
+  provides_meta: boolean;
+  provides_stream: boolean;
+  id_prefixes: string[];
+  types: string[];
+}
+
+function normalizeAddonManifestUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048) return null;
+  let candidate = raw.trim();
+  if (candidate.toLowerCase().startsWith('stremio://')) candidate = 'https://' + candidate.slice('stremio://'.length);
+  else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) candidate = 'https://' + candidate;
+  try {
+    const url = new URL(candidate);
+    const hostname = url.hostname.toLowerCase();
+    const ipLiteral = hostname.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
+    if (url.protocol !== 'https:' || !hostname || url.username || url.password || ipLiteral ||
+        (url.port && url.port !== '443') || url.hash ||
+        hostname === 'localhost' || hostname.endsWith('.localhost') ||
+        hostname.endsWith('.local') || hostname.endsWith('.internal') ||
+        hostname.endsWith('.home.arpa')) return null;
+    if (!url.pathname.toLowerCase().endsWith('/manifest.json')) {
+      url.pathname = url.pathname.replace(/\/+$/, '') + '/manifest.json';
+    }
+    return url.toString();
+  } catch { return null; }
+}
+
+async function readBoundedResponseText(response: Response, limit: number): Promise<string | null> {
+  const declared = response.headers.get('content-length');
+  if (declared !== null) {
+    const size = Number(declared);
+    if (!Number.isSafeInteger(size) || size < 0 || size > limit) return null;
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > limit) {
+        try { await reader.cancel(); } catch { /* best-effort cleanup */ }
+        return null;
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch { /* best-effort cleanup */ }
+    return null;
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(bytes);
+}
+
+async function readInstalledAddons(env: Env): Promise<InstalledAddon[]> {
+  let raw: string | null;
+  if (env.NOVAFLIX_DB) {
+    const row = await env.NOVAFLIX_DB.prepare("SELECT payload_json FROM app_settings WHERE setting_key = 'addons'").first<{ payload_json: string }>();
+    raw = row?.payload_json ?? null;
+  } else {
+    raw = await requireStore(env).get('addons:v1');
+  }
+  if (!raw) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new Error('Stored addons are invalid');
+  return parsed.filter((item): item is InstalledAddon => isRecord(item) &&
+    typeof item.manifest_url === 'string' && typeof item.name === 'string' &&
+    typeof item.enabled === 'boolean');
+}
+
+async function writeInstalledAddons(env: Env, addons: InstalledAddon[]): Promise<void> {
+  const serialized = JSON.stringify(addons);
+  if (env.NOVAFLIX_DB) {
+    await env.NOVAFLIX_DB.prepare("INSERT INTO app_settings (setting_key, payload_json) VALUES ('addons', ?) ON CONFLICT(setting_key) DO UPDATE SET payload_json = excluded.payload_json").bind(serialized).run();
+  } else {
+    await requireStore(env).put('addons:v1', serialized);
+  }
+}
+
+async function fetchAddonManifest(manifestUrl: string): Promise<InstalledAddon | null> {
+  let response: Response;
+  try {
+    response = await fetch(manifestUrl, {
+      headers: { accept: 'application/json' },
+      redirect: 'manual',
+    });
+  } catch { return null; }
+  if (!response.ok || response.status >= 300) {
+    try { await response.body?.cancel(); } catch { /* best-effort cleanup */ }
+    return null;
+  }
+  const text = await readBoundedResponseText(response, 256 * 1024);
+  if (text === null) return null;
+  let manifest: unknown;
+  try { manifest = JSON.parse(text); } catch { return null; }
+  if (!isRecord(manifest) || typeof manifest.id !== 'string' || !manifest.id.trim() ||
+      typeof manifest.name !== 'string' || !manifest.name.trim() || manifest.name.length > 160) return null;
+  const resources = Array.isArray(manifest.resources) ? manifest.resources : [];
+  const resourceNames = resources.map((item) => typeof item === 'string' ? item :
+    isRecord(item) && typeof item.name === 'string' ? item.name : '').map((name) => name.toLowerCase());
+  const stringList = (value: unknown, maxItems: number, maxLength: number): string[] =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' &&
+      item.length > 0 && item.length <= maxLength).slice(0, maxItems) : [];
+  return {
+    manifest_url: manifestUrl,
+    name: manifest.name.trim(),
+    version: typeof manifest.version === 'string' ? manifest.version.slice(0, 40) : null,
+    description: typeof manifest.description === 'string' ? manifest.description.slice(0, 500) : null,
+    enabled: true,
+    provides_catalog: resourceNames.includes('catalog') || (Array.isArray(manifest.catalogs) && manifest.catalogs.length > 0),
+    provides_meta: resourceNames.includes('meta'),
+    provides_stream: resourceNames.includes('stream'),
+    id_prefixes: stringList(manifest.idPrefixes, 64, 80),
+    types: stringList(manifest.types, 32, 40),
+  };
+}
+
 function validatePlaylistSource(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const source = value.trim();
@@ -1047,6 +1175,58 @@ app.put('/api/settings', async (c) => {
 });
 app.post('/api/cache/clear', () => notImplemented('Provider and poster cache invalidation'));
 
+app.get('/api/addons', async (c) => {
+  if (!storageConfigured(c.env)) return storeUnavailable();
+  try { return c.json(await readInstalledAddons(c.env)); }
+  catch { return jsonError(500, 'storage', 'Installed addons could not be read.'); }
+});
+app.post('/api/addons', async (c) => {
+  if (!storageConfigured(c.env)) return storeUnavailable();
+  const body = await readBoundedJson(c.req.raw);
+  if (!body.ok) return jsonError(body.tooLarge ? 413 : 400, 'bad_request', body.tooLarge ? 'Addon request exceeds the 256 KiB limit.' : 'Request body must be valid JSON.');
+  if (!isRecord(body.value) || typeof body.value.manifest_url !== 'string') return jsonError(400, 'bad_request', 'manifest_url is required.');
+  const manifestUrl = normalizeAddonManifestUrl(body.value.manifest_url);
+  if (!manifestUrl) return jsonError(400, 'bad_request', 'Addon manifest URL must be a public HTTPS URL.');
+  const addon = await fetchAddonManifest(manifestUrl);
+  if (!addon) return jsonError(502, 'upstream', 'Addon manifest could not be fetched or validated.');
+  try {
+    const addons = await readInstalledAddons(c.env);
+    if (!addons.some((item) => item.manifest_url === manifestUrl) && addons.length >= 50) return jsonError(400, 'bad_request', 'At most 50 addons can be installed.');
+    const next = addons.filter((item) => item.manifest_url !== manifestUrl);
+    next.push(addon);
+    await writeInstalledAddons(c.env, next);
+    return c.json(addon);
+  } catch { return jsonError(500, 'storage', 'Installed addons could not be saved.'); }
+});
+app.delete('/api/addons/:index', async (c) => {
+  if (!storageConfigured(c.env)) return storeUnavailable();
+  const index = Number(c.req.param('index'));
+  if (!Number.isSafeInteger(index) || index < 0) return jsonError(404, 'not_found', 'No addon at that index.');
+  try {
+    const addons = await readInstalledAddons(c.env);
+    if (index >= addons.length) return jsonError(404, 'not_found', 'No addon at that index.');
+    addons.splice(index, 1);
+    await writeInstalledAddons(c.env, addons);
+    return c.json(ack());
+  } catch { return jsonError(500, 'storage', 'Installed addons could not be updated.'); }
+});
+app.post('/api/addons/:index/toggle', async (c) => {
+  if (!storageConfigured(c.env)) return storeUnavailable();
+  const index = Number(c.req.param('index'));
+  if (!Number.isSafeInteger(index) || index < 0) return jsonError(404, 'not_found', 'No addon at that index.');
+  const body = await readBoundedJson(c.req.raw);
+  if (!body.ok) return jsonError(body.tooLarge ? 413 : 400, 'bad_request', 'Request body must be valid JSON within 256 KiB.');
+  if (!isRecord(body.value) || typeof body.value.enabled !== 'boolean') return jsonError(400, 'bad_request', 'enabled must be a boolean.');
+  try {
+    const addons = await readInstalledAddons(c.env);
+    if (!addons[index]) return jsonError(404, 'not_found', 'No addon at that index.');
+    addons[index].enabled = body.value.enabled;
+    await writeInstalledAddons(c.env, addons);
+    return c.json(ack());
+  } catch { return jsonError(500, 'storage', 'Installed addons could not be updated.'); }
+});
+app.get('/api/addons/catalog', () => notImplemented('Stremio addon catalog'));
+
 app.get('/api/downloads', () => notImplemented('Download queue'));
 app.post('/api/downloads', () => notImplemented('Download queue'));
 app.delete('/api/downloads', () => notImplemented('Download queue'));
@@ -1472,11 +1652,6 @@ app.post('/api/tv/refresh', async (c) => {
   } catch { return storeUnavailable(); }
 });
 
-app.get('/api/addons', () => notImplemented('Stremio addon management'));
-app.post('/api/addons', () => notImplemented('Stremio addon management'));
-app.get('/api/addons/catalog', () => notImplemented('Stremio addon catalog'));
-app.delete('/api/addons/:index', () => notImplemented('Stremio addon management'));
-app.post('/api/addons/:index/toggle', () => notImplemented('Stremio addon management'));
 
 app.get('/api/poster/:provider/:id', () => notImplemented('Poster proxy'));
 
