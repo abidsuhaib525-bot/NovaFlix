@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
-import { extractGreenMotorsTarget, extractHubCloudCandidates } from '../src/fourkhdhub';
+import { extractGreenMotorsTarget, extractHubCloudCandidates, fetchFourKHdHubPage } from '../src/fourkhdhub';
 
 function env(dramachiAuthorized = true) {
   const values = new Map<string, string>();
@@ -263,6 +263,30 @@ describe('API wire contract: providers', () => {
   it('does not silently repeat page one for unsupported 4KHDHub pagination', async () => {
     const response = await app.request('/api/search?provider=fourkhdhub&q=test&page=2', {}, env(true));
     expect(response.status).toBe(501);
+  });
+
+  it('rejects non-public or ambiguous configured 4KHDHub base URLs before fetching', async () => {
+    const invalidBases = [
+      'http://4khdhub.one/',
+      'https://user:pass@4khdhub.one/',
+      'https://127.0.0.1/',
+      'https://localhost/',
+      'https://media.local/',
+      'https://media.internal/',
+      'https://media.home.arpa/',
+      'https://provider.test/',
+      'https://provider.invalid/',
+      'https://provider.example/',
+      'https://4khdhub.one:8443/',
+      'https://4khdhub.one/?next=https://attacker.example/',
+      'https://4khdhub.one/#fragment',
+    ];
+
+    for (const base of invalidBases) {
+      await expect(fetchFourKHdHubPage('/film-2024/', base)).rejects.toThrow(
+        '4KHDHub base URL must be a public HTTPS origin',
+      );
+    }
   });
 
   it('rejects 4KHDHub redirects and oversized search pages', async () => {
