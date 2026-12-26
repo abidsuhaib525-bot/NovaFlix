@@ -55,12 +55,11 @@ export function AddonsPage() {
   const [manifest, setManifest] = useState('');
   const [target, setTarget] = useState<BrowseTarget | null>(null);
 
-  const browseTargets = useMemo(() => catalogTargets(addons.data ?? []), [addons.data]);
-  const catalog = useAddonCatalog(target);
-
   // Only once the settings have actually loaded, so a brief flash of the banner
   // on first paint is impossible.
   const addonsEnabled = settings.data ? settings.data.addons_enabled : true;
+  const browseTargets = useMemo(() => catalogTargets(addons.data ?? []), [addons.data]);
+  const catalog = useAddonCatalog(addonsEnabled ? target : null);
 
   const onInstall = () => {
     if (manifest.trim() === '') return;
@@ -161,7 +160,12 @@ export function AddonsPage() {
             </button>
           </div>
 
-          {catalog.isPending ? (
+          {!addonsEnabled ? (
+            <EmptyState
+              title="Addons are disabled"
+              hint="Turn addons on in Settings before browsing their catalogues."
+            />
+          ) : catalog.isPending ? (
             <div className="mt-4">
               <SkeletonGrid />
             </div>
