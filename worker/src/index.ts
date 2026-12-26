@@ -576,9 +576,24 @@ const PROVIDERS = [
 ] as const;
 
 function providersFor(env: Env) {
-  return PROVIDERS.map((provider) => provider.kind === 'dramachi'
-    ? { ...provider, available: env.DRAMACHI_AUTHORIZED === 'true' }
-    : provider);
+  return PROVIDERS.map((provider) => {
+    if (provider.kind === 'dramachi') {
+      return { ...provider, available: env.DRAMACHI_AUTHORIZED === 'true' };
+    }
+    if (provider.kind === 'addons') {
+      return {
+        ...provider,
+        available: true,
+        capabilities: {
+          ...provider.capabilities,
+          supports_search: false,
+          supports_pagination: false,
+          supports_subtitles: false,
+        },
+      };
+    }
+    return provider;
+  });
 }
 
 const DEFAULT_SETTINGS = {
