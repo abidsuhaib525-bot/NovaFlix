@@ -91,7 +91,11 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Port the Dramachi search request and map its results to the shared catalog contract; keep it disabled until `DRAMACHI_AUTHORIZED=true` is explicitly configured.
 - [x] Port Dramachi title metadata, language variants, and season episode listings; enforce the same explicit authorization gate.
 - [ ] Port remaining provider clients: MovieBox signing/session flow, 4KHDHub
-      parsers and mirror resolution, and BDIX CircleFTP/DhakaFlix.
+      detail/release parsing and mirror resolution, and BDIX CircleFTP/DhakaFlix.
+- [x] Port the 4KHDHub search catalogue adapter using the existing Rust card
+      contract, strict same-origin result URLs, HTTPS-only poster URLs, bounded
+      HTML responses, redirect rejection, and request timeouts. Pagination is
+      intentionally not advertised until the upstream page contract is ported.
 - [x] Port Stremio addon installation, listing, enable/disable, removal, bounded
       catalog proxy, metadata details, stream discovery, and search aggregation.
 - [ ] Port remaining provider catalog aggregation, suggestions, homepage catalog
