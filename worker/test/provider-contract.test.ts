@@ -176,6 +176,7 @@ describe('API wire contract: providers', () => {
     const wrapperTarget = 'https://cdn.example.net/video.mkv';
     const wrapped = `https://watcher.pages.dev/?u=${btoa(wrapperTarget)}`;
     const html = `
+      <a href="/relative/file.mkv">Relative link must not become a mirror</a>
       <a href="https://unknown.example.net/file.mkv">Unknown mirror</a>
       <a href="https://pixeldrain.com/u/abc_123">PixelDrain</a>
       <a href="${wrapped}">Watch Online</a>
