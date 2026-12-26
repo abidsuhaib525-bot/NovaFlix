@@ -285,6 +285,111 @@ export function extractGreenMotorsTarget(html: string): string | null {
   }
 }
 
+
+
+function isPixelDrainHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  return ['pixeldrain.com', 'pixeldrain.dev'].some(
+    (domain) => host === domain || host.endsWith('.' + domain),
+  );
+}
+
+function pixelDrainApiUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (!isPixelDrainHost(url.hostname)) return null;
+    let id: string;
+    if (url.pathname.startsWith('/u/')) id = url.pathname.slice(3).replace(/^\/+|\/+$/g, '');
+    else if (url.pathname.startsWith('/api/file/')) id = url.pathname.slice('/api/file/'.length).replace(/^\/+|\/+$/g, '');
+    else return null;
+    if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) return null;
+    return \`https://\${url.hostname}/api/file/\${id}?download\`;
+  } catch {
+    return null;
+  }
+}
+
+function unwrapWatchOnlineUrl(raw: string): string | null {
+  try {
+    const wrapper = new URL(raw);
+    const host = wrapper.hostname.toLowerCase().replace(/\.$/, '');
+    if (!(host === 'pages.dev' || host.endsWith('.pages.dev'))) return null;
+    const encoded = wrapper.searchParams.get('u');
+    if (!encoded || encoded.length > 8192) return null;
+    const decoded = decodeBase64Utf8(encoded);
+    if (!decoded) return null;
+    return safeMirror(decoded, new URL('https://4khdhub.one/'));
+  } catch {
+    return null;
+  }
+}
+
+function mirrorPriority(url: string, label: string, intent: 'playback' | 'download'): number {
+  const value = \`\${url} \${label}\`.toLowerCase();
+  if (value.includes('pixel.hubcloud.') || value.includes('googleusercontent.com') ||
+      value.includes('cloudflarestorage.com') || value.includes('r2.cloudflarestorage.com') ||
+      value.includes('fsl server') || value.includes('r2.dev') ||
+      (intent === 'download' && value.includes('workers.dev')) || value.includes('watch online') ||
+      (intent === 'playback' && value.includes('googlevideo.com'))) return 0;
+  if (value.includes('storage.googleapis.com') || value.includes('hubcloud.cx/re/') ||
+      value.includes('hubcloud.fans/re/')) return 1;
+  if (value.includes('pixeldrain')) return 2;
+  if ((intent === 'download' && value.includes('googlevideo.com')) ||
+      value.includes('testzip.php') || value.includes('vcloud.php') ||
+      value.includes('drive.php') || value.includes('gpdl.')) return 3;
+  return 4;
+}
+
+export interface HubCloudCandidate {
+  url: string;
+  label: string;
+  priority: number;
+}
+
+// Extracts candidate links only. It does not follow redirects or request media.
+export function extractHubCloudCandidates(
+  html: string,
+  intent: 'playback' | 'download' = 'playback',
+): HubCloudCandidate[] {
+  if (html.length > MAX_HTML_BYTES) return [];
+  const candidates: HubCloudCandidate[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string, label: string) => {
+    const unwrapped = unwrapWatchOnlineUrl(raw);
+    const safe = unwrapped ?? safeMirror(raw, new URL('https://4khdhub.one/'));
+    if (!safe) return;
+    const normalized = pixelDrainApiUrl(safe) ?? safe;
+    if (seen.has(normalized)) return;
+    seen.add(normalized);
+    const cleanLabel = textContent(label).slice(0, 120) || 'Direct';
+    candidates.push({ url: normalized, label: cleanLabel, priority: mirrorPriority(normalized, cleanLabel, intent) });
+  };
+
+  const anchors = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? [];
+  for (const anchor of anchors) {
+    const opening = anchor.match(/^<a\b[^>]*>/i)?.[0] ?? '';
+    const href = attr(opening, 'href');
+    if (href) add(href, anchor.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, ''));
+    if (candidates.length >= 100) break;
+  }
+
+  if (candidates.length < 100) {
+    for (const prefix of ['https://pixeldrain.dev/u/', 'https://pixeldrain.com/u/',
+      'https://pixeldrain.dev/api/file/', 'https://pixeldrain.com/api/file/']) {
+      let remainder = html;
+      while (remainder.length && candidates.length < 100) {
+        const offset = remainder.indexOf(prefix);
+        if (offset < 0) break;
+        const candidate = remainder.slice(offset).split(/["'\\s<\\\\]/, 1)[0] ?? '';
+        add(candidate, 'PixelDrain');
+        remainder = remainder.slice(offset + Math.max(candidate.length, prefix.length));
+      }
+    }
+  }
+
+  return candidates.sort((a, b) => a.priority - b.priority).slice(0, 100);
+}
+
 function quality(value: string): string | null {
   const upper = value.toUpperCase();
   if (/\b(?:2160P|4K|UHD)\b/.test(upper)) return '2160p';
