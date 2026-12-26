@@ -802,7 +802,7 @@ describe('NovaFlix Worker API', () => {
     expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: false, available: false });
     expect(providers.find((item) => item.kind === 'dramachi')).toMatchObject({ enabled: true, available: true });
     expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: false, available: false });
-    expect(providers.find((item) => item.kind === 'addons')).toMatchObject({ enabled: false, available: false });
+    expect(providers.find((item) => item.kind === 'addons')).toMatchObject({ enabled: false, available: true });
     expect(providers.find((item) => item.kind === 'bdix_circleftp')).toMatchObject({ enabled: false, available: false });
 
     const changed = await request('/api/providers/enabled', {
