@@ -31,7 +31,7 @@ describe('API wire contract: providers', () => {
       kind, label, available, enabled,
     }))).toEqual([
       { kind: 'moviebox', label: 'MovieBox', available: false, enabled: false },
-      { kind: 'fourkhdhub', label: '4KHDHub', available: false, enabled: false },
+      { kind: 'fourkhdhub', label: '4KHDHub', available: true, enabled: false },
       { kind: 'dramachi', label: 'Dramachi', available: true, enabled: true },
       { kind: 'bdix_circleftp', label: 'CircleFTP (BDIX)', available: false, enabled: false },
       { kind: 'bdix_dhakaflix', label: 'DhakaFlix (BDIX)', available: false, enabled: false },
