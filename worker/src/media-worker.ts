@@ -35,6 +35,8 @@ function mediaWorkerOrigin(raw: string | undefined): URL | null {
 }
 
 
+const SAFE_DOWNLOAD_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 function supportsMediaRoute(pathname: string, method: string): boolean {
   if (pathname === '/api/downloads') {
     return ['GET', 'HEAD', 'POST', 'DELETE'].includes(method);
@@ -42,13 +44,16 @@ function supportsMediaRoute(pathname: string, method: string): boolean {
   if (pathname === '/api/downloads/direct' || pathname === '/api/downloads/stream') {
     return method === 'GET' || method === 'HEAD';
   }
-  if (/^\/api\/downloads\/[^/]+\/file$/.test(pathname)) {
+  const fileMatch = pathname.match(/^\/api\/downloads\/([^/]+)\/file$/);
+  if (fileMatch && SAFE_DOWNLOAD_ID.test(fileMatch[1] ?? '')) {
     return method === 'GET' || method === 'HEAD';
   }
-  if (/^\/api\/downloads\/[^/]+$/.test(pathname)) {
+  const taskMatch = pathname.match(/^\/api\/downloads\/([^/]+)$/);
+  if (taskMatch && SAFE_DOWNLOAD_ID.test(taskMatch[1] ?? '')) {
     return method === 'DELETE';
   }
-  if (/^\/api\/downloads\/[^/]+\/(?:pause|resume|cancel)$/.test(pathname)) {
+  const actionMatch = pathname.match(/^\/api\/downloads\/([^/]+)\/(?:pause|resume|cancel)$/);
+  if (actionMatch && SAFE_DOWNLOAD_ID.test(actionMatch[1] ?? '')) {
     return method === 'POST';
   }
   return false;
@@ -140,8 +145,9 @@ export async function proxyMediaWorkerRequest(
     return errorResponse(400, 'bad_request', 'Unsupported media service route or method.');
   }
 
+  const fileMatch = incoming.pathname.match(/^\/api\/downloads\/([^/]+)\/file$/);
   const isFileRoute = incoming.pathname === '/api/downloads/direct' ||
-    /^\/api\/downloads\/[^/]+\/file$/.test(incoming.pathname);
+    Boolean(fileMatch && SAFE_DOWNLOAD_ID.test(fileMatch[1] ?? ''));
   const range = request.headers.get('range');
   if (range && (request.method !== 'GET' || !isFileRoute || !isValidSingleByteRange(range))) {
     return errorResponse(400, 'bad_request', 'Only a single valid byte range is supported for file downloads.');
