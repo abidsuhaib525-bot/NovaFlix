@@ -134,7 +134,7 @@ D1 is the preferred backend. History upserts use a composite identity and favour
       public Hono routes now create, read, and proxy Durable Object sessions.
 - [x] Add `PLAYBACK_SESSION_REGISTRY` and its SQLite-backed migration to enforce
       the eight-session cap across Worker isolates.
-- [x] Add a bounded, allowlisted poster proxy for the current Dramachi CDN.
+- [ ] Implement and test the bounded, allowlisted poster proxy for the current Dramachi CDN. The current `/api/poster/:provider/:id` route still returns HTTP 501; catalog items may contain direct poster URLs, but that is not a Worker proxy implementation.
 - [x] Validate settings payloads and normalize stale enable flags for provider adapters not yet migrated; reject attempts to activate unavailable providers.
 - [ ] Expand the poster host allowlist only when another provider's image CDN is verified.
 - [x] Port TV playlist configuration CRUD with HTTPS validation and D1/KV persistence.
