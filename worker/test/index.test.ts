@@ -930,6 +930,36 @@ describe('NovaFlix Worker API', () => {
     expect(malformedFavorite.status).toBe(400);
   });
 
+  it('allows enabling the migrated addon provider and reports only implemented capabilities', async () => {
+    const env = testEnv();
+    const updated = await request('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ active_provider: 'addons', addons_enabled: true }),
+    }, env);
+    expect(updated.status).toBe(200);
+    await expect(updated.json()).resolves.toMatchObject({
+      active_provider: 'addons',
+      addons_enabled: true,
+    });
+
+    const providers = await request('/api/providers', {}, env);
+    expect(providers.status).toBe(200);
+    const addon = (await providers.json() as Array<Record<string, unknown>>)
+      .find((provider) => provider.kind === 'addons');
+    expect(addon).toMatchObject({
+      available: true,
+      enabled: true,
+      capabilities: {
+        supports_search: false,
+        supports_pagination: false,
+        supports_series: true,
+        supports_subtitles: false,
+        supports_homepage: false,
+      },
+    });
+  });
+
   it('returns complete default settings and rejects invalid setting types', async () => {
     const env = { NOVAFLIX_KV: {
       get: async () => null,
