@@ -22,6 +22,11 @@ The Worker currently provides:
 - Provider capability reporting now marks only implemented provider functionality as available; attempts to enable an unavailable provider adapter are rejected rather than persisting a misleading enabled state.
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
+- Private media-service download proxy with a 256 KiB JSON control-body cap,
+  configured shared-secret authentication, request IDs, strict request-header
+  forwarding, redirect rejection, safe response-header filtering, single-range
+  validation, and unbuffered file/SSE streaming. The media service itself must
+  still be deployed and configured before these routes become available.
 
 Provider-specific signing, network reachability, and resolver constraints are documented in [`docs/provider-porting-boundaries.md`](docs/provider-porting-boundaries.md). Rust dependency audit findings and the safe remediation sequence are tracked in [`docs/dependency-audit-follow-up.md`](../docs/dependency-audit-follow-up.md). This is the implementation boundary for MovieBox, 4KHDHub mirror resolution, and BDIX; it does not mark those providers as available.
 
@@ -145,8 +150,11 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Port TV playlist parsing, channel normalization, and refresh using exact host allowlists, manual redirect rejection, timeouts, and a 15 MiB response cap.
 - [x] Port TV stream forwarding with exact host allowlisting, GET/HEAD restrictions, single byte-range support, manual redirect rejection, bounded HLS manifests, and allowlist-checked relative/absolute reference rewriting.
 - [x] Connect approved TV HLS channels to a dedicated frontend player page; live playback is not written as completed movie history. DASH remains unsupported.
-- [ ] Replace the local download queue, resumable file writes, and SSE progress
-      with the external media-job service and R2-backed result delivery.
+- [x] Wire every Worker download route through the private media-service proxy;
+      keep missing/unsafe service configuration fail-closed and stream file/SSE
+      responses without buffering.
+- [ ] Deploy the external media-job service with durable task state, resumable
+      storage, and R2-backed result delivery; the Worker proxy is only the gateway.
 - [ ] Implement pause/resume/cancel semantics in the media-job service.
 - [x] Add Worker route tests for D1 history upserts/favourite toggles and invalid library payloads.
 - [ ] Expand cross-runtime contract tests across the Rust API and frontend
