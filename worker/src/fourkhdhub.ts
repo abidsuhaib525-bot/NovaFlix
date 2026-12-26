@@ -44,7 +44,8 @@ function textContent(html: string): string {
 }
 
 function attr(tag: string, name: string): string | null {
-  const match = tag.match(new RegExp('(?:^|\\s)' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i'));
+  const pattern = new RegExp(`${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const match = tag.match(pattern);
   return match ? decodeHtml(match[1] ?? match[2] ?? match[3] ?? '') : null;
 }
 
