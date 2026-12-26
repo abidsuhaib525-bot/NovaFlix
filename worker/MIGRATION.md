@@ -23,7 +23,7 @@ The Worker currently provides:
 - Explicit route registration for the existing API surface. Unported features
   return HTTP 501 rather than fabricated empty data or fake success responses.
 
-Provider-specific signing, network reachability, and resolver constraints are documented in [`docs/provider-porting-boundaries.md`](docs/provider-porting-boundaries.md). This is the implementation boundary for MovieBox, 4KHDHub mirror resolution, and BDIX; it does not mark those providers as available.
+Provider-specific signing, network reachability, and resolver constraints are documented in [`docs/provider-porting-boundaries.md`](docs/provider-porting-boundaries.md). Rust dependency audit findings and the safe remediation sequence are tracked in [`docs/dependency-audit-follow-up.md`](../docs/dependency-audit-follow-up.md). This is the implementation boundary for MovieBox, 4KHDHub mirror resolution, and BDIX; it does not mark those providers as available.
 
 ## Runtime architecture
 
