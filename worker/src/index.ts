@@ -586,7 +586,7 @@ function providersFor(env: Env) {
         available: true,
         capabilities: {
           ...provider.capabilities,
-          supports_search: false,
+          supports_search: true,
           supports_pagination: false,
           supports_subtitles: false,
         },
@@ -703,6 +703,99 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+
+async function fetchAddonSearch(env: Env, query: string): Promise<{ status: number; body: unknown }> {
+  if (!storageConfigured(env)) return { status: 503, body: { kind: 'unavailable', error: 'Persistent storage is not configured.' } };
+  let addons: InstalledAddon[];
+  try {
+    const settings = await readSettings(env);
+    if (settings.addons_enabled !== true) return { status: 403, body: { kind: 'forbidden', error: 'Addons are disabled in settings.' } };
+    addons = await readInstalledAddons(env);
+  } catch {
+    return { status: 500, body: { kind: 'storage', error: 'Addon settings could not be read.' } };
+  }
+  const candidates = addons.filter((addon) => addon.enabled && (addon.provides_catalog || addon.provides_meta));
+  if (!candidates.length) return { status: 503, body: { kind: 'unavailable', error: 'No enabled catalogue or metadata addon is installed.' } };
+
+  for (const addon of candidates) {
+    const manifestUrl = normalizeAddonManifestUrl(addon.manifest_url);
+    if (!manifestUrl || manifestUrl !== addon.manifest_url) continue;
+    const manifest = new URL(manifestUrl);
+    const basePath = manifest.pathname.replace(/\/+manifest\.json$/i, '').replace(/\/$/, '');
+    const supportedTypes = addon.types.length
+      ? ['movie', 'series'].filter((type) => addon.types.some((entry) =>
+        type === 'series' ? ['series', 'tv', 'anime'].includes(entry.toLowerCase()) : entry.toLowerCase() === 'movie'))
+      : ['movie', 'series'];
+    if (!supportedTypes.length) continue;
+
+    const fetchType = async (type: string) => {
+      const upstreamUrl = new URL(manifest.origin);
+      upstreamUrl.pathname = basePath + '/catalog/' + type + '/top/search=' + encodeURIComponent(query) + '.json';
+      let upstream: Response;
+      try {
+        upstream = await fetch(upstreamUrl.toString(), {
+          headers: { accept: 'application/json' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(5_000),
+        });
+      } catch { return []; }
+      if (upstream.status >= 300 && upstream.status < 400) {
+        try { await upstream.body?.cancel(); } catch { /* best-effort cleanup */ }
+        return [];
+      }
+      if (!upstream.ok) {
+        try { await upstream.body?.cancel(); } catch { /* best-effort cleanup */ }
+        return [];
+      }
+      const rawText = await readBoundedResponseText(upstream, 1024 * 1024);
+      if (rawText === null) return [];
+      let payload: unknown;
+      try { payload = JSON.parse(rawText); } catch { return []; }
+      const rows = Array.isArray(payload) ? payload
+        : isRecord(payload) && Array.isArray(payload.metas) ? payload.metas
+        : isRecord(payload) && Array.isArray(payload.items) ? payload.items
+        : isRecord(payload) && Array.isArray(payload.results) ? payload.results : [];
+      return rows.slice(0, 50).filter(isRecord).flatMap((item) => {
+        const id = typeof item.id === 'string' ? item.id.trim() : '';
+        if (!id || id.length > 1800) return [];
+        const rawType = typeof item.type === 'string' ? item.type.toLowerCase() : type;
+        const itemType = ['series', 'tv', 'anime'].includes(rawType) ? 'series'
+          : rawType === 'movie' ? 'movie' : null;
+        if (!itemType || itemType !== type) return [];
+        const title = addonText(item.name, 300) || addonText(item.title, 300);
+        if (!title) return [];
+        const rawYear = [item.releaseInfo, item.year, item.released]
+          .map((value) => addonText(value, 80)).find(Boolean) ?? null;
+        const year = rawYear ? rawYear.match(/\d{4}/)?.[0] ?? rawYear : null;
+        const poster = addonSafePoster(item.poster) || addonSafePoster(item.cover);
+        return [{
+          id: { provider: 'addons', value: itemType + ':' + id },
+          title,
+          media_type: itemType,
+          year,
+          poster_url: poster,
+          season_count: null,
+        }];
+      });
+    };
+    const batches = await Promise.all(supportedTypes.map(fetchType));
+    const combined = batches.flat();
+    if (combined.length) {
+      const seen = new Set<string>();
+      return {
+        status: 200,
+        body: combined.filter((item) => {
+          const key = item.id.value;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }).slice(0, 100),
+      };
+    }
+  }
+  return { status: 200, body: [] };
+}
+
 app.get('/api/search', async (c) => {
   const provider = (c.req.query('provider') ?? '').trim().toLowerCase();
   const query = (c.req.query('q') ?? c.req.query('query') ?? '').trim();
@@ -711,6 +804,12 @@ app.get('/api/search', async (c) => {
   if (!provider) return jsonError(400, 'bad_request', 'provider is required.');
   if (!['dramachi', 'moviebox', 'fourkhdhub', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(provider)) {
     return jsonError(400, 'bad_request', 'Unknown provider.');
+  }
+  if (provider === 'addons') {
+    if (!query) return c.json([]);
+    if (query.length > 200) return jsonError(400, 'bad_request', 'Search query must be 200 characters or fewer.');
+    const result = await fetchAddonSearch(c.env, query);
+    return c.json(result.body, result.status as 200);
   }
   if (provider !== 'dramachi') return notImplemented(`Search for ${provider}`);
   if (!query) return c.json([]);
