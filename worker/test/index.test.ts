@@ -96,6 +96,102 @@ describe('NovaFlix Worker API', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('proxies Stremio stream discovery and maps safe direct streams to frontend releases', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://streams.example/base/manifest.json',
+      name: 'Stream Addon',
+      version: '1.0.0',
+      description: null,
+      enabled: true,
+      provides_catalog: false,
+      provides_meta: false,
+      provides_stream: true,
+      id_prefixes: ['tt'],
+      types: ['series'],
+    }]));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://streams.example/base/stream/series/tt123%3A2%3A4.json');
+      expect(init?.redirect).toBe('manual');
+      expect(init?.signal).toBeDefined();
+      return new Response(JSON.stringify({ streams: [
+        {
+          name: 'Stream Addon 1080p',
+          title: 'Example.Series.S02E04.1080p.WEB-DL.HEVC.mkv',
+          description: '💾 2.5 GB English',
+          url: 'https://cdn.streams.example/video.m3u8',
+          behaviorHints: {
+            videoSize: 2684354560,
+            headers: { 'User-Agent': 'NovaFlix Test', Referer: 'https://streams.example/', Cookie: 'must-not-pass' },
+          },
+        },
+        { name: 'Unsafe HTTP', url: 'http://cdn.streams.example/video.mp4' },
+        { name: 'Not web ready', url: 'https://cdn.streams.example/torrent', behaviorHints: { notWebReady: true } },
+        { name: 'Unsafe local', url: 'https://localhost/private.mp4' },
+      ] }), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await request('/api/streams?provider=addons&id=' +
+      encodeURIComponent('series:tt123') + '&season=2&episode=4', {}, env);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([{
+      provider: 'addons',
+      filename: 'Example.Series.S02E04.1080p.WEB-DL.HEVC.mkv',
+      quality: '1080p',
+      codec: 'HEVC/x265',
+      language: 'English',
+      size_bytes: 2684354560,
+      season: 2,
+      episode: 4,
+      mirrors: [{
+        label: 'Stream Addon · Stream Addon 1080p',
+        resolver_url: 'https://cdn.streams.example/video.m3u8',
+        headers: [['user-agent', 'NovaFlix Test'], ['referer', 'https://streams.example/']],
+        direct_file: true,
+      }],
+      resource_id: null,
+    }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fetch streams when addons are disabled or no stream-capable addon matches', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://streams.example/manifest.json',
+      name: 'Catalog Only',
+      version: null,
+      description: null,
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: true,
+      provides_stream: false,
+      id_prefixes: ['tt'],
+      types: ['movie'],
+    }]));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const disabled = await request('/api/streams?provider=addons&id=movie%3Att123', {}, env);
+    expect(disabled.status).toBe(403);
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
+    const unsupported = await request('/api/streams?provider=addons&id=movie%3Att123', {}, env);
+    expect(unsupported.status).toBe(200);
+    await expect(unsupported.json()).resolves.toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid addon stream episode parameters before fetching upstream', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const partialEpisode = await request('/api/streams?provider=addons&id=series%3Att123&season=2', {}, env);
+    expect(partialEpisode.status).toBe(400);
+    const movieEpisode = await request('/api/streams?provider=addons&id=movie%3Att123&season=1&episode=1', {}, env);
+    expect(movieEpisode.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('proxies bounded catalogs only for installed enabled addons and maps Stremio metas to frontend items', async () => {
     const env = testEnv();
     await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
