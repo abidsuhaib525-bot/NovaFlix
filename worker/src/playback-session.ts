@@ -9,6 +9,7 @@ const MAX_CACHED_SEGMENTS = 10;
 const MAX_CACHED_SEGMENT_BYTES = 4 * 1024 * 1024;
 const MAX_SESSION_CACHE_BYTES = 8 * 1024 * 1024;
 const IDLE_TTL_MS = 10 * 60 * 1000;
+const MAX_SESSION_REQUEST_BYTES = 256 * 1024;
 const MAX_HEADERS = 32;
 const MAX_HEADER_VALUE_LENGTH = 4096;
 const SUPPORTED_PROVIDERS = new Set([
@@ -71,6 +72,40 @@ function json(status: number, body: Record<string, unknown>): Response {
   });
 }
 
+async function readBoundedRequestText(request: Request, limit: number): Promise<{ text: string | null; tooLarge: boolean }> {
+  const declared = request.headers.get('content-length');
+  if (declared !== null) {
+    const size = Number(declared);
+    if (!Number.isSafeInteger(size) || size < 0) return { text: null, tooLarge: false };
+    if (size > limit) {
+      try { await request.body?.cancel(); } catch { /* best-effort cleanup */ }
+      return { text: null, tooLarge: true };
+    }
+  }
+  if (!request.body) return { text: '', tooLarge: false };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > limit) {
+        try { await reader.cancel(); } catch { /* best-effort cleanup */ }
+        return { text: null, tooLarge: true };
+      }
+      chunks.push(part.value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch { /* best-effort cleanup */ }
+    return { text: null, tooLarge: false };
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return { text: new TextDecoder().decode(bytes), tooLarge: false };
+}
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -184,8 +219,15 @@ export class PlaybackSessionDurableObject {
       const allowedHosts = (this.env.PLAYBACK_ALLOWED_HOSTS ?? '')
         .split(',').map((host) => host.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean);
       if (allowedHosts.length === 0) return json(503, { error: 'Playback host allowlist is not configured.', kind: 'unavailable' });
+      const boundedBody = await readBoundedRequestText(request, MAX_SESSION_REQUEST_BYTES);
+      if (boundedBody.tooLarge) {
+        return json(413, { error: 'Playback session request exceeds the 256 KiB limit.', kind: 'bad_request' });
+      }
+      if (boundedBody.text === null) {
+        return json(400, { error: 'Request body could not be read.', kind: 'bad_request' });
+      }
       let body: unknown;
-      try { body = await request.json(); } catch {
+      try { body = JSON.parse(boundedBody.text) as unknown; } catch {
         return json(400, { error: 'Request body must be valid JSON.', kind: 'bad_request' });
       }
       const now = Date.now();
