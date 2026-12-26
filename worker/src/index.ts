@@ -1163,8 +1163,10 @@ app.put('/api/settings', async (c) => {
       bdix_dhakaflix: 'bdix_dhakaflix_enabled',
       addons: 'addons_enabled',
     };
-    const noAvailableProviderEnabled = runtimeProviders.every((provider) =>
-      !provider.available || merged[enabledProviderKeys[provider.kind]] !== true);
+    const noAvailableProviderEnabled = runtimeProviders.every((provider) => {
+      const enabledKey = enabledProviderKeys[provider.kind];
+      return !provider.available || !enabledKey || merged[enabledKey] !== true;
+    });
     const disabledPlaceholder = noAvailableProviderEnabled &&
       merged.active_provider === 'dramachi' && merged.dramachi_enabled === false;
     if (typeof merged.active_provider !== 'string' || typeof merged.active_theme !== 'string' ||
