@@ -93,6 +93,10 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Port Dramachi title metadata, language variants, and season episode listings; enforce the same explicit authorization gate.
 - [ ] Port remaining provider clients: MovieBox signing/session flow, 4KHDHub
       detail/release parsing and mirror resolution, and BDIX CircleFTP/DhakaFlix.
+- [x] Port the 4KHDHub details and release adapters, including series episode
+      grouping, metadata extraction, filename quality/codec/language/size parsing,
+      and bounded same-origin page fetches. External mirror links are constrained
+      to HTTPS public-looking hosts; resolver-specific expansion remains separate.
 - [x] Port the 4KHDHub search catalogue adapter using the existing Rust card
       contract, strict same-origin result URLs, HTTPS-only poster URLs, bounded
       HTML responses, redirect rejection, and request timeouts. Pagination is
