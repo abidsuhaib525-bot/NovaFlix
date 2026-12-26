@@ -116,12 +116,19 @@ describe('NovaFlix Worker API', () => {
     const env = testEnv();
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    const response = await request('/api/addons', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ manifest_url: 'http://127.0.0.1:8080/manifest.json' }),
-    }, env);
-    expect(response.status).toBe(400);
+    for (const manifest_url of [
+      'http://127.0.0.1:8080/manifest.json',
+      'https://localhost./manifest.json',
+      'https://user:password@addons.example/manifest.json',
+      'https://addons.example:8443/manifest.json',
+    ]) {
+      const response = await request('/api/addons', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ manifest_url }),
+      }, env);
+      expect(response.status).toBe(400);
+    }
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
