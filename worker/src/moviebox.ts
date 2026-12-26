@@ -171,7 +171,7 @@ export function movieBoxResourcesToReleases(payload: unknown): MovieBoxRelease[]
   return items.flatMap(item => {
     const release = movieBoxResourceToRelease(item);
     if (!release) return [];
-    const key = release.resource_id ?? release.mirrors[0].resolver_url;
+    const key = release.resource_id ?? release.mirrors[0]?.resolver_url ?? release.filename;
     if (seen.has(key)) return [];
     seen.add(key);
     return [release];
