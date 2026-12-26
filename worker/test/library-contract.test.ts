@@ -434,7 +434,7 @@ describe('NovaFlix Worker API', () => {
     const providers = await before.json() as Array<{ kind: string; enabled: boolean; available: boolean }>;
     expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: false, available: false });
     expect(providers.find((item) => item.kind === 'dramachi')).toMatchObject({ enabled: true, available: true });
-    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: true, available: true });
+    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: false, available: true });
     expect(providers.find((item) => item.kind === 'addons')).toMatchObject({ enabled: false, available: true });
     expect(providers.find((item) => item.kind === 'bdix_circleftp')).toMatchObject({ enabled: false, available: false });
 
@@ -472,7 +472,7 @@ describe('NovaFlix Worker API', () => {
     const providersResponse = await request('/api/providers', {}, env);
     const providers = await providersResponse.json() as Array<{ kind: string; enabled: boolean; available: boolean }>;
     expect(providers.find((item) => item.kind === 'moviebox')).toMatchObject({ enabled: false, available: false });
-    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: false, available: false });
+    expect(providers.find((item) => item.kind === 'fourkhdhub')).toMatchObject({ enabled: true, available: true });
   });
 
   it('rejects unavailable providers in settings updates', async () => {
