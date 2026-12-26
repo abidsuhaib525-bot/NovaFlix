@@ -206,6 +206,7 @@ function parseEpisode(value: string): { season: number; episode: number } | null
 }
 
 function safeMirror(value: string, base: URL): string | null {
+  if (!value || value.length > 8192) return null;
   try {
     const url = new URL(value, base);
     const host = url.hostname.toLowerCase().replace(/\.$/, '');
