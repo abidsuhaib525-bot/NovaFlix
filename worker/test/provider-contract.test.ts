@@ -102,6 +102,58 @@ describe('API wire contract: providers', () => {
     }
   });
 
+  it('maps 4KHDHub metadata and series episode structure', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(`
+      <h1>Sample Series (2024)</h1>
+      <div class="content-section"><p class="mt-4">A sample synopsis.</p></div>
+      <div class="movie-tagline">A sample tagline</div><div class="imdb-score">8.1/10</div>
+      <meta property="og:image" content="/poster.jpg">
+      <div class="metadata-item"><span class="metadata-label">Release:</span><span class="metadata-value">2024</span></div>
+      <div class="metadata-item"><span class="metadata-label">Director:</span><span class="metadata-value">A Director</span></div>
+      <div class="metadata-item"><span class="metadata-label">Audios:</span><span class="metadata-value">Hindi, English</span></div>
+      <div id="episodes"><div class="episode-download-item"><span class="episode-file-title">Sample.S01E02.1080p.mkv</span></div></div>
+    `,{headers:{'content-type':'text/html'}})) as typeof fetch;
+    try {
+      const response=await app.request('/api/details?provider=fourkhdhub&id=%2Fsample-series-2024%2F',{},env(true));
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        id:{provider:'fourkhdhub',value:'/sample-series-2024/'},title:'Sample Series',media_type:'series',
+        year:'2024',description:'A sample synopsis.',tagline:'A sample tagline',imdb_rating:'8.1/10',
+        director:'A Director',audios:'Hindi, English',poster_url:'https://4khdhub.one/poster.jpg',
+        seasons:[{number:1,episodes:[{season:1,number:2,title:null,overview:null}]}],
+      });
+    } finally { globalThis.fetch=originalFetch; }
+  });
+
+  it('extracts 4KHDHub release metadata and rejects unsafe mirrors', async () => {
+    const originalFetch=globalThis.fetch;
+    globalThis.fetch=(async()=>new Response(`
+      <div class="download-item"><span class="file-title">Film.2024.1080p.WEB-DL.H265.Hindi.mkv</span>
+        <span class="badge-size">2.5 GB</span>
+        <a href="https://files.example.com/film.mkv">Direct Download</a>
+        <a href="http://insecure.example/film.mkv">Unsafe</a>
+        <a href="https://localhost/private">Local</a>
+      </div>
+    `,{headers:{'content-type':'text/html'}})) as typeof fetch;
+    try {
+      const response=await app.request('/api/streams?provider=fourkhdhub&id=%2Ffilm-2024%2F',{},env(true));
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject([{
+        provider:'fourkhdhub',filename:'Film.2024.1080p.WEB-DL.H265.Hindi.mkv',quality:'1080p',
+        codec:'H.265',language:'Hindi',size_bytes:2.5*1024*1024*1024,
+        mirrors:[{resolver_url:'https://files.example.com/film.mkv',direct_file:true}],
+      }]);
+    } finally { globalThis.fetch=originalFetch; }
+  });
+
+  it('rejects invalid 4KHDHub media paths and mismatched episode parameters', async () => {
+    const bad=await app.request('/api/details?provider=fourkhdhub&id=https%3A%2F%2Fattacker.example%2F',{},env(true));
+    expect(bad.status).toBe(400);
+    const episode=await app.request('/api/streams?provider=fourkhdhub&id=%2Fseries%2F&season=1',{},env(true));
+    expect(episode.status).toBe(400);
+  });
+
   it('does not silently repeat page one for unsupported 4KHDHub pagination', async () => {
     const response = await app.request('/api/search?provider=fourkhdhub&q=test&page=2', {}, env(true));
     expect(response.status).toBe(501);
