@@ -91,10 +91,11 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Port the Dramachi search request and map its results to the shared catalog contract; keep it disabled until `DRAMACHI_AUTHORIZED=true` is explicitly configured.
 - [x] Port Dramachi title metadata, language variants, and season episode listings; enforce the same explicit authorization gate.
 - [ ] Port remaining provider clients: MovieBox signing/session flow, 4KHDHub
-      parsers and mirror resolution, BDIX
-      CircleFTP/DhakaFlix, and Stremio addon management and bounded catalog proxy.
-- [ ] Port catalog aggregation, search for remaining providers, suggestions,
-      homepage catalog rails, details, streams, resolutions, and subtitle selection.
+      parsers and mirror resolution, and BDIX CircleFTP/DhakaFlix.
+- [x] Port Stremio addon installation, listing, enable/disable, removal, bounded
+      catalog proxy, and metadata details.
+- [ ] Port remaining provider catalog aggregation/search, suggestions, homepage
+      catalog rails, addon streams, non-addon details, resolutions, and subtitle selection.
       The Rust homepage implementation currently obtains catalogue items and
       ranking metrics from the MovieBox homepage response. Browse rails are
       derived by pooling tabs and sorting the returned `trending`, `rating`,
@@ -220,7 +221,7 @@ The manifest rewrite helpers are now called by the public proxy handler. All rew
 
 The Worker supports listing, installing, toggling, and removing Stremio addons using the configured D1 settings store or KV compatibility store. Manifest requests require a public HTTPS URL, reject local/IP-literal hosts and non-standard ports, do not follow redirects, have a 10-second timeout, and are limited to 256 KiB. Installed addon records are capped at 50 and the manifest fields retained by the API match the existing Rust `InstalledAddon` response shape.
 
-The catalog endpoint now proxies requests only when the global `addons_enabled` setting is on and the requested addon is installed, enabled, and declares catalog support. It validates the requested media type and catalog ID, enforces the addon's declared types, refuses redirects, applies a 10-second timeout and 1 MiB response limit, accepts the common Stremio `metas`, `items`, and `results` payload shapes, maps results to the frontend `CatalogItem` contract, filters malformed IDs and media-type mismatches, and caps results at 100 items per response. The proxy deliberately does not expose arbitrary manifest URLs as a general-purpose fetch endpoint. The URL checks are syntactic only: they do not resolve and pin DNS answers, so they are not a complete DNS-rebinding defense. Keep addon installation owner-only behind the verified Access gate and do not describe arbitrary-host fetching as SSRF-proof. Before any broader exposure, add controlled outbound egress or a reliable destination-resolution/pinning policy and test it against rebinding and private-address answers.
+The metadata details endpoint also proxies only to an installed, enabled addon that declares metadata support and matches the requested media type and ID prefix. It accepts the frontend's `movie:<id>` and `series:<id>` identifiers, refuses redirects, applies a 10-second timeout and 1 MiB response limit, maps Stremio's optional `meta` wrapper into the frontend `MediaDetails` contract, caps episode/season output, and only returns HTTPS poster URLs. Addon stream discovery and playback remain unported; do not treat metadata support as stream support. The catalog endpoint now proxies requests only when the global `addons_enabled` setting is on and the requested addon is installed, enabled, and declares catalog support. It validates the requested media type and catalog ID, enforces the addon's declared types, refuses redirects, applies a 10-second timeout and 1 MiB response limit, accepts the common Stremio `metas`, `items`, and `results` payload shapes, maps results to the frontend `CatalogItem` contract, filters malformed IDs and media-type mismatches, and caps results at 100 items per response. The proxy deliberately does not expose arbitrary manifest URLs as a general-purpose fetch endpoint. The URL checks are syntactic only: they do not resolve and pin DNS answers, so they are not a complete DNS-rebinding defense. Keep addon installation owner-only behind the verified Access gate and do not describe arbitrary-host fetching as SSRF-proof. Before any broader exposure, add controlled outbound egress or a reliable destination-resolution/pinning policy and test it against rebinding and private-address answers.
 
 ## Download execution boundary
 
