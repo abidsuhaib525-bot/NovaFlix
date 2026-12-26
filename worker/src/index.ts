@@ -1155,8 +1155,18 @@ app.put('/api/settings', async (c) => {
     const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...value as Record<string, unknown> };
     const runtimeProviders = providersFor(c.env);
     const activeProviderAvailable = runtimeProviders.some((provider) => provider.kind === merged.active_provider && provider.available);
-    const noProviderAvailable = runtimeProviders.every((provider) => !provider.available);
-    const disabledPlaceholder = noProviderAvailable && merged.active_provider === 'dramachi' && merged.dramachi_enabled === false;
+    const enabledProviderKeys: Record<string, string> = {
+      moviebox: 'moviebox_enabled',
+      fourkhdhub: 'fourkhdhub_enabled',
+      dramachi: 'dramachi_enabled',
+      bdix_circleftp: 'bdix_circleftp_enabled',
+      bdix_dhakaflix: 'bdix_dhakaflix_enabled',
+      addons: 'addons_enabled',
+    };
+    const noAvailableProviderEnabled = runtimeProviders.every((provider) =>
+      !provider.available || merged[enabledProviderKeys[provider.kind]] !== true);
+    const disabledPlaceholder = noAvailableProviderEnabled &&
+      merged.active_provider === 'dramachi' && merged.dramachi_enabled === false;
     if (typeof merged.active_provider !== 'string' || typeof merged.active_theme !== 'string' ||
         merged.active_theme.length > 64 ||
         !['moviebox', 'fourkhdhub', 'dramachi', 'bdix_circleftp', 'bdix_dhakaflix', 'addons'].includes(merged.active_provider) ||
