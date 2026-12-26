@@ -1231,6 +1231,14 @@ app.post('/api/addons/:index/toggle', async (c) => {
 });
 app.get('/api/addons/catalog', async (c) => {
   if (!storageConfigured(c.env)) return storeUnavailable();
+  try {
+    const settings = await readSettings(c.env);
+    if (settings.addons_enabled !== true) {
+      return jsonError(403, 'forbidden', 'Addons are disabled in settings.');
+    }
+  } catch {
+    return storeUnavailable();
+  }
   const manifestUrl = normalizeAddonManifestUrl(c.req.query('manifest'));
   const type = c.req.query('type')?.trim().toLowerCase() ?? '';
   const catalogId = c.req.query('id')?.trim() ?? '';
