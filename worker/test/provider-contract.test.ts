@@ -181,6 +181,7 @@ describe('API wire contract: providers', () => {
       <a href="https://pixeldrain.com/u/abc_123">PixelDrain</a>
       <a href="${wrapped}">Watch Online</a>
       <a href="https://hubcloud.attacker.com/drive/evil">Deceptive host</a>
+      <a href="https://cdn.example.net/${'a'.repeat(9000)}">Oversized URL</a>
       <script>const x = "https://pixeldrain.dev/u/script_42";</script>
     `;
     const candidates = extractHubCloudCandidates(html);
