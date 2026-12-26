@@ -815,11 +815,168 @@ async function dramachiEpisodes(base: URL, titleId: string, rip: string): Promis
   }
   return (Array.isArray(payload.episode_list) ? payload.episode_list : []).filter(isRecord) as DramachiEpisode[];
 }
+function addonText(value: unknown, maxLength = 2000): string | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).trim();
+  return text ? text.slice(0, maxLength) : null;
+}
+
+function addonStringList(value: unknown): string[] {
+  const values = typeof value === 'string' ? value.split(',') : Array.isArray(value) ? value : [];
+  return values.flatMap((entry) => {
+    const item = typeof entry === 'string' ? entry : isRecord(entry) ? entry.name : null;
+    return typeof item === 'string' && item.trim() ? [item.trim().slice(0, 160)] : [];
+  }).slice(0, 100);
+}
+
+function addonSafePoster(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim() || value.length > 2048) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) return null;
+    return url.toString();
+  } catch { return null; }
+}
+
+function addonPositiveInteger(value: unknown, fallback: number): number {
+  const parsed = typeof value === 'number' ? value
+    : typeof value === 'string' && /^\d{1,4}$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+async function fetchAddonMetaDetails(env: Env, compositeId: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!storageConfigured(env)) return { status: 503, body: { kind: 'unavailable', error: 'Persistent storage is not configured.' } };
+  let settings: Record<string, unknown>;
+  let addons: InstalledAddon[];
+  try {
+    settings = await readSettings(env);
+    if (settings.addons_enabled !== true) return { status: 403, body: { kind: 'forbidden', error: 'Addons are disabled in settings.' } };
+    addons = await readInstalledAddons(env);
+  } catch {
+    return { status: 500, body: { kind: 'storage', error: 'Addon settings could not be read.' } };
+  }
+
+  const separator = compositeId.indexOf(':');
+  const requestedType = separator > 0 ? compositeId.slice(0, separator).toLowerCase() : '';
+  const rawId = separator > 0 ? compositeId.slice(separator + 1).trim() : '';
+  if (!['movie', 'series'].includes(requestedType) || !rawId || rawId.length > 1800) {
+    return { status: 400, body: { kind: 'bad_request', error: 'id must use movie:<id> or series:<id>.' } };
+  }
+
+  const typeAliases = requestedType === 'series' ? ['series', 'tv', 'anime'] : ['movie'];
+  const addon = addons.find((item) => item.enabled && item.provides_meta &&
+    (item.types.length === 0 || item.types.some((entry) => typeAliases.includes(entry.toLowerCase()))) &&
+    (item.id_prefixes.length === 0 || item.id_prefixes.some((prefix) => rawId.startsWith(prefix))));
+  if (!addon) return { status: 404, body: { kind: 'not_found', error: 'No enabled metadata addon supports this ID.' } };
+
+  const manifestUrl = normalizeAddonManifestUrl(addon.manifest_url);
+  if (!manifestUrl || manifestUrl !== addon.manifest_url) {
+    return { status: 500, body: { kind: 'storage', error: 'Installed addon manifest URL is invalid.' } };
+  }
+  const manifest = new URL(manifestUrl);
+  const basePath = manifest.pathname.replace(/\/+manifest\.json$/i, '').replace(/\/$/, '');
+  const upstreamUrl = new URL(manifest.origin);
+  upstreamUrl.pathname = basePath + '/meta/' + requestedType + '/' + encodeURIComponent(rawId) + '.json';
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(upstreamUrl.toString(), {
+      headers: { accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return { status: 502, body: { kind: 'upstream', error: 'Addon metadata could not be reached.' } };
+  }
+  if (upstream.status >= 300 && upstream.status < 400) {
+    try { await upstream.body?.cancel(); } catch { /* best-effort cleanup */ }
+    return { status: 502, body: { kind: 'upstream', error: 'Addon metadata redirects are not followed.' } };
+  }
+  if (!upstream.ok) {
+    try { await upstream.body?.cancel(); } catch { /* best-effort cleanup */ }
+    return { status: upstream.status === 404 ? 404 : 502, body: { kind: upstream.status === 404 ? 'not_found' : 'upstream', error: 'Addon metadata returned HTTP ' + upstream.status + '.' } };
+  }
+  const rawText = await readBoundedResponseText(upstream, 1024 * 1024);
+  if (rawText === null) return { status: 502, body: { kind: 'upstream', error: 'Addon metadata exceeded the 1 MiB limit or could not be read.' } };
+
+  let payload: unknown;
+  try { payload = JSON.parse(rawText); } catch {
+    return { status: 502, body: { kind: 'upstream', error: 'Addon metadata returned invalid JSON.' } };
+  }
+  const detail = isRecord(payload) && isRecord(payload.meta) ? payload.meta : payload;
+  if (!isRecord(detail)) return { status: 502, body: { kind: 'upstream', error: 'Addon metadata has an invalid shape.' } };
+
+  const videos = Array.isArray(detail.videos) ? detail.videos.filter(isRecord).slice(0, 500) : [];
+  const rawType = typeof detail.type === 'string' ? detail.type.toLowerCase() : requestedType;
+  const mediaType = ['series', 'tv', 'anime'].includes(rawType) || videos.length > 0 ? 'series' : 'movie';
+  const rawTitle = addonText(detail.name, 300) || addonText(detail.title, 300) || 'Unknown';
+  const rawYear = [detail.releaseInfo, detail.year, detail.released].map((value) => addonText(value, 80)).find(Boolean) ?? null;
+  const year = rawYear ? rawYear.match(/\d{4}/)?.[0] ?? rawYear : null;
+  const primaryGenres = addonStringList(detail.genres);
+  const genres = primaryGenres.length > 0 ? primaryGenres : addonStringList(detail.genre);
+  const primaryDirector = addonStringList(detail.director);
+  const secondaryDirector = addonStringList(detail.directors);
+  const writers = addonStringList(detail.writers);
+  const writer = addonStringList(detail.writer);
+  const directors = primaryDirector.length > 0 ? primaryDirector
+    : secondaryDirector.length > 0 ? secondaryDirector
+    : writers.length > 0 ? writers : writer;
+  const cast = addonStringList(detail.cast);
+  const stars = cast.length > 0 ? cast : addonStringList(detail.stars);
+  const seasonMap = new Map<number, Map<number, { title: string | null; overview: string | null }>>();
+  for (const video of videos) {
+    const season = addonPositiveInteger(video.season, 1);
+    const episode = addonPositiveInteger(video.episode ?? video.number, 1);
+    const episodes = seasonMap.get(season) ?? new Map<number, { title: string | null; overview: string | null }>();
+    if (!episodes.has(episode)) {
+      episodes.set(episode, {
+        title: addonText(video.title, 300) || addonText(video.name, 300),
+        overview: addonText(video.overview, 2000) || addonText(video.description, 2000),
+      });
+    }
+    seasonMap.set(season, episodes);
+  }
+  const seasons = mediaType === 'series'
+    ? [...seasonMap.entries()].sort(([a], [b]) => a - b).slice(0, 100).map(([season, episodes]) => ({
+      number: season,
+      episodes: [...episodes.entries()].sort(([a], [b]) => a - b).slice(0, 200).map(([number, item]) => ({
+        season, number, title: item.title, overview: item.overview,
+      })),
+    }))
+    : [];
+
+  return {
+    status: 200,
+    body: {
+      id: { provider: 'addons', value: mediaType + ':' + rawId },
+      title: rawTitle,
+      media_type: mediaType,
+      year,
+      description: addonText(detail.description, 5000) || addonText(detail.overview, 5000) || addonText(detail.synopsis, 5000),
+      tagline: null,
+      imdb_rating: addonText(detail.imdbRating, 40) || addonText(detail.rating, 40),
+      director: directors.length ? directors.join(', ').slice(0, 1000) : null,
+      stars: stars.length ? stars.join(', ').slice(0, 2000) : null,
+      prints: null,
+      audios: null,
+      poster_url: addonSafePoster(detail.poster) || addonSafePoster(detail.cover) || addonSafePoster(detail.background),
+      duration: addonText(detail.runtime, 80),
+      genres,
+      seasons,
+      dubs: [],
+    },
+  };
+}
+
 app.get('/api/details', async (c) => {
   const provider = (c.req.query('provider') ?? '').trim().toLowerCase();
   const id = (c.req.query('id') ?? '').trim();
   if (!provider || !id) return jsonError(400, 'bad_request', 'provider and id are required.');
-  if (provider !== 'dramachi') return notImplemented(`Details for ${provider}`);
+  if (provider === 'addons') {
+    const result = await fetchAddonMetaDetails(c.env, id);
+    return new Response(JSON.stringify(result.body), { status: result.status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
+  if (provider !== 'dramachi') return notImplemented('Details for ' + provider);
   if (c.env.DRAMACHI_AUTHORIZED !== 'true') return jsonError(503, 'source_not_authorized', 'Dramachi is disabled until the owner confirms that this source is authorized and sets DRAMACHI_AUTHORIZED=true.');
   try {
     if (await readSettings(c.env).then((settings) => settings.dramachi_enabled !== true)) return jsonError(503, 'provider_disabled', 'Dramachi is disabled in settings.');
