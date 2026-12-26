@@ -49,7 +49,7 @@ describe('private media worker proxy', () => {
   });
 
   it('caps and validates JSON control bodies before forwarding', async () => {
-    const upstream = vi.fn(async () => new Response('{"ok":true}', {
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{"ok":true}', {
       status: 200, headers: { 'content-type': 'application/json' },
     }));
     vi.stubGlobal('fetch', upstream);
@@ -65,7 +65,7 @@ describe('private media worker proxy', () => {
   });
 
   it('forwards a valid JSON enqueue request and never forwards browser credentials', async () => {
-    const upstream = vi.fn(async () => new Response('{"ok":true}', {
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{"ok":true}', {
       status: 202, headers: { 'content-type': 'application/json' },
     }));
     vi.stubGlobal('fetch', upstream);
@@ -81,7 +81,7 @@ describe('private media worker proxy', () => {
   });
 
   it('preserves single byte ranges and rejects multi-range or misplaced range headers', async () => {
-    const upstream = vi.fn(async () => new Response(new Uint8Array([1, 2]), {
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(new Uint8Array([1, 2]), {
       status: 206, headers: { 'content-type': 'video/mp4', 'content-range': 'bytes 0-1/10', 'accept-ranges': 'bytes' },
     }));
     vi.stubGlobal('fetch', upstream);
