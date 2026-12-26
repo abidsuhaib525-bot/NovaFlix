@@ -94,8 +94,14 @@ D1 is the preferred backend. History upserts use a composite identity and favour
 - [x] Port the Dramachi search request and map its results to the shared catalog contract; keep it disabled until `DRAMACHI_AUTHORIZED=true` is explicitly configured.
 - [x] Port Dramachi title metadata, language variants, and season episode listings; enforce the same explicit authorization gate.
 - [ ] Port live provider clients: MovieBox signed upstream requests, visitor-session
-      lifecycle, H5 fallback, and route wiring; 4KHDHub mirror resolution; and BDIX
-      CircleFTP/DhakaFlix network-side service integration.
+      lifecycle, H5 fallback, and route wiring; 4KHDHub live mirror resolution; and
+      BDIX CircleFTP/DhakaFlix network-side service integration.
+- [x] Add pure, bounded 4KHDHub resolver parsing for the GreenMotors nested
+      Base64/ROT13 payload, HubCloud candidate links, Watch Online URL unwrapping,
+      PixelDrain API normalization, and playback/download candidate ranking.
+      This does not perform network resolution: HubDrive/GreenMotors exact host
+      allowlists, redirect-hop validation, and resolver route wiring remain
+      incomplete, so 4KHDHub is still unavailable as a live resolver.
 - [x] Add and test MovieBox JSON response adapters for search, metadata, seasons,
       episodes, audio variants, resource releases, and subtitles. This is parser-only;
       MovieBox remains unavailable until its signed client/session flow is ported.
