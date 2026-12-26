@@ -1229,7 +1229,86 @@ app.post('/api/addons/:index/toggle', async (c) => {
     return c.json(ack());
   } catch { return jsonError(500, 'storage', 'Installed addons could not be updated.'); }
 });
-app.get('/api/addons/catalog', () => notImplemented('Stremio addon catalog'));
+app.get('/api/addons/catalog', async (c) => {
+  if (!storageConfigured(c.env)) return storeUnavailable();
+  const manifestUrl = normalizeAddonManifestUrl(c.req.query('manifest'));
+  const type = c.req.query('type')?.trim().toLowerCase() ?? '';
+  const catalogId = c.req.query('id')?.trim() ?? '';
+  if (!manifestUrl || !['movie', 'series'].includes(type) ||
+      !/^[a-zA-Z0-9_-]{1,80}$/.test(catalogId)) {
+    return jsonError(400, 'bad_request', 'A valid installed addon manifest, media type, and catalog ID are required.');
+  }
+
+  let addon: InstalledAddon | undefined;
+  try {
+    addon = (await readInstalledAddons(c.env)).find((item) =>
+      item.manifest_url === manifestUrl && item.enabled && item.provides_catalog);
+  } catch {
+    return jsonError(500, 'storage', 'Installed addons could not be read.');
+  }
+  if (!addon) return jsonError(404, 'not_found', 'The requested addon is not installed, enabled, or does not provide catalogs.');
+  if (addon.types.length > 0 && !addon.types.some((entry) => entry.toLowerCase() === type)) {
+    return jsonError(400, 'bad_request', 'The addon does not provide this media type.');
+  }
+
+  const manifest = new URL(manifestUrl);
+  const basePath = manifest.pathname.replace(/\/+manifest\.json$/i, '').replace(/\/$/, '');
+  const upstreamUrl = new URL(manifest.origin);
+  upstreamUrl.pathname = `${basePath}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}.json`;
+  let upstream: Response;
+  try {
+    upstream = await fetch(upstreamUrl.toString(), {
+      headers: { accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return jsonError(502, 'upstream', 'Addon catalog could not be reached.');
+  }
+  if (upstream.status >= 300 && upstream.status < 400) {
+    try { await upstream.body?.cancel(); } catch { /* best-effort cleanup */ }
+    return jsonError(502, 'upstream', 'Addon catalog redirects are not followed.');
+  }
+  if (!upstream.ok) {
+    try { await upstream.body?.cancel(); } catch { /* best-effort cleanup */ }
+    return jsonError(502, 'upstream', `Addon catalog returned HTTP ${upstream.status}.`);
+  }
+
+  const rawText = await readBoundedResponseText(upstream, 1024 * 1024);
+  if (rawText === null) return jsonError(502, 'upstream', 'Addon catalog response exceeded the 1 MiB limit or could not be read.');
+  let payload: unknown;
+  try { payload = JSON.parse(rawText); } catch {
+    return jsonError(502, 'upstream', 'Addon catalog returned invalid JSON.');
+  }
+  const rows = Array.isArray(payload) ? payload
+    : isRecord(payload) && Array.isArray(payload.metas) ? payload.metas
+    : isRecord(payload) && Array.isArray(payload.items) ? payload.items
+    : isRecord(payload) && Array.isArray(payload.results) ? payload.results
+    : [];
+  const items = rows.slice(0, 100).filter(isRecord).flatMap((item) => {
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id || id.length > 2048) return [];
+    const name = typeof item.name === 'string' && item.name.trim()
+      ? item.name.trim()
+      : typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Unknown';
+    const itemType = typeof item.type === 'string' ? item.type.toLowerCase() : type;
+    const isSeries = ['series', 'tv', 'anime'].includes(itemType);
+    const rawYear = [item.releaseInfo, item.year, item.released].find((value) =>
+      typeof value === 'string' || typeof value === 'number');
+    const yearMatch = rawYear === undefined ? null : String(rawYear).match(/\d{4}/);
+    const poster = typeof item.poster === 'string' ? item.poster
+      : typeof item.cover === 'string' ? item.cover : null;
+    return [{
+      id: { provider: 'addons', value: `${isSeries ? 'series' : 'movie'}:${id}` },
+      title: name,
+      media_type: isSeries ? 'series' : 'movie',
+      year: yearMatch?.[0] ?? null,
+      poster_url: poster,
+      season_count: null,
+    }];
+  });
+  return c.json(items);
+});
 
 app.get('/api/downloads', () => notImplemented('Download queue'));
 app.post('/api/downloads', () => notImplemented('Download queue'));
