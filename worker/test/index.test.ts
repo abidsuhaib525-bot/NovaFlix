@@ -117,6 +117,7 @@ describe('NovaFlix Worker API', () => {
       return new Response(JSON.stringify({ metas: [
         { id: 'tt1234567', type: 'movie', name: 'Example Film', releaseInfo: '2024-10-01', poster: 'https://img.example/poster.jpg' },
         { id: 'tt7654321', type: 'movie', title: 'Second Film', year: 2020, cover: 'https://img.example/cover.jpg' },
+        { id: 'tt-series', type: 'series', name: 'Wrong media type' },
         { id: '', type: 'movie', name: 'Invalid row' },
       ] }), { headers: { 'content-type': 'application/json' } });
     });
