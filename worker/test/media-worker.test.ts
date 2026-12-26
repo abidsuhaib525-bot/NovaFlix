@@ -23,6 +23,22 @@ describe('private media worker proxy', () => {
       MEDIA_WORKER_TOKEN: 'token',
     }, 'req-2');
     expect(unsafe.status).toBe(503);
+
+    for (const origin of [
+      'https://127.0.0.1',
+      'https://[::1]',
+      'https://user:password@media.example.org',
+      'https://media.example.org/private',
+      'https://media.example.org:8443',
+      'https://media.local',
+      'https://media.internal',
+    ]) {
+      const rejected = await proxyMediaWorkerRequest(makeRequest('/api/downloads'), {
+        MEDIA_WORKER_URL: origin,
+        MEDIA_WORKER_TOKEN: 'token',
+      }, 'req-unsafe');
+      expect(rejected.status).toBe(503);
+    }
     expect(upstream).not.toHaveBeenCalled();
   });
 
