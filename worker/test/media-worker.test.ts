@@ -48,6 +48,22 @@ describe('private media worker proxy', () => {
     expect(headers.has('x-forwarded-for')).toBe(false);
   });
 
+  it('rejects paths and methods outside the download API route contract', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const invalidPath = await proxyMediaWorkerRequest(makeRequest('/api/downloads-evil'), env, 'req');
+    const invalidMethod = await proxyMediaWorkerRequest(makeRequest('/api/downloads/task-1/pause', {
+      method: 'DELETE',
+    }), env, 'req');
+    const wrongVerb = await proxyMediaWorkerRequest(makeRequest('/api/downloads/direct', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    }), env, 'req');
+    expect(invalidPath.status).toBe(400);
+    expect(invalidMethod.status).toBe(400);
+    expect(wrongVerb.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it('caps and validates JSON control bodies before forwarding', async () => {
     const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{"ok":true}', {
       status: 200, headers: { 'content-type': 'application/json' },
@@ -98,6 +114,13 @@ describe('private media worker proxy', () => {
       headers: { range: 'bytes=0-1' },
     }), env, 'req');
     expect(misplaced.status).toBe(400);
+
+    for (const malformed of ['bytes=2-1', 'bytes=-0', 'bytes=-', 'bytes=9007199254740992-']) {
+      const rejected = await proxyMediaWorkerRequest(makeRequest('/api/downloads/task-1/file', {
+        headers: { range: malformed },
+      }), env, 'req');
+      expect(rejected.status).toBe(400);
+    }
     expect(upstream).toHaveBeenCalledOnce();
   });
 

@@ -34,6 +34,42 @@ function mediaWorkerOrigin(raw: string | undefined): URL | null {
   } catch { return null; }
 }
 
+
+function supportsMediaRoute(pathname: string, method: string): boolean {
+  if (pathname === '/api/downloads') {
+    return ['GET', 'HEAD', 'POST', 'DELETE'].includes(method);
+  }
+  if (pathname === '/api/downloads/direct' || pathname === '/api/downloads/stream') {
+    return method === 'GET' || method === 'HEAD';
+  }
+  if (/^\/api\/downloads\/[^/]+\/file$/.test(pathname)) {
+    return method === 'GET' || method === 'HEAD';
+  }
+  if (/^\/api\/downloads\/[^/]+$/.test(pathname)) {
+    return method === 'DELETE';
+  }
+  if (/^\/api\/downloads\/[^/]+\/(?:pause|resume|cancel)$/.test(pathname)) {
+    return method === 'POST';
+  }
+  return false;
+}
+
+function isValidSingleByteRange(value: string): boolean {
+  if (value.length > 128) return false;
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
+  if (!match || (!match[1] && !match[2])) return false;
+  try {
+    const start = match[1] ? BigInt(match[1]) : null;
+    const end = match[2] ? BigInt(match[2]) : null;
+    const max = BigInt(Number.MAX_SAFE_INTEGER);
+    if ((start !== null && start > max) || (end !== null && end > max)) return false;
+    if (start === null) return end !== null && end > 0n;
+    return end === null || start <= end;
+  } catch {
+    return false;
+  }
+}
+
 async function readControlBody(request: Request): Promise<
   { ok: true; body: Uint8Array | null } |
   { ok: false; status: 400 | 413; message: string }
@@ -100,18 +136,14 @@ export async function proxyMediaWorkerRequest(
   }
 
   const incoming = new URL(request.url);
-  if (!incoming.pathname.startsWith('/api/downloads')) {
-    return errorResponse(400, 'bad_request', 'Invalid media service route.');
-  }
-  if (!['GET', 'HEAD', 'POST', 'DELETE'].includes(request.method)) {
-    return errorResponse(400, 'bad_request', 'Unsupported media service method.');
+  if (!supportsMediaRoute(incoming.pathname, request.method)) {
+    return errorResponse(400, 'bad_request', 'Unsupported media service route or method.');
   }
 
   const isFileRoute = incoming.pathname === '/api/downloads/direct' ||
     /^\/api\/downloads\/[^/]+\/file$/.test(incoming.pathname);
   const range = request.headers.get('range');
-  if (range && (request.method !== 'GET' || !isFileRoute ||
-      range.length > 128 || !/^bytes=(?:\d+-\d*|-\d+)$/.test(range.trim()))) {
+  if (range && (request.method !== 'GET' || !isFileRoute || !isValidSingleByteRange(range))) {
     return errorResponse(400, 'bad_request', 'Only a single valid byte range is supported for file downloads.');
   }
 
