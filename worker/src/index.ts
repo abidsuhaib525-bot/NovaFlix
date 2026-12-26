@@ -1396,6 +1396,10 @@ function rewriteTvManifest(source: string, baseUrl: URL, env: Env, proxyOrigin: 
   return output.join('\n') + '\n';
 }
 
+async function cancelTvUpstreamBody(response: Response): Promise<void> {
+  try { await response.body?.cancel(); } catch { /* best-effort cleanup */ }
+}
+
 app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
   const raw = (c.req.query('url') || '').trim();
   const sessionToken = (c.req.query('session') || '').trim();
@@ -1415,16 +1419,26 @@ app.on(['GET', 'HEAD'], '/api/tv/stream', async (c) => {
       headers: { Accept: '*/*', ...(range ? { Range: range } : {}) },
     });
     if (![200, 206, 416].includes(upstream.status) || upstream.status >= 300 && upstream.status !== 416) {
+      await cancelTvUpstreamBody(upstream);
       return jsonError(502, 'upstream', 'TV stream source is unavailable or redirected.');
     }
     const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
     const isDash = c.req.method === 'GET' && (contentType.includes('dash+xml') || new URL(raw).pathname.toLowerCase().endsWith('.mpd'));
-    if (isDash) return notImplemented('DASH manifest rewriting');
+    if (isDash) {
+      await cancelTvUpstreamBody(upstream);
+      return notImplemented('DASH manifest rewriting');
+    }
     const manifest = c.req.method === 'GET' && (contentType.includes('mpegurl') || new URL(raw).pathname.toLowerCase().endsWith('.m3u8'));
-    if (manifest && range) return jsonError(400, 'bad_request', 'Byte ranges are not supported for HLS manifests.');
+    if (manifest && range) {
+      await cancelTvUpstreamBody(upstream);
+      return jsonError(400, 'bad_request', 'Byte ranges are not supported for HLS manifests.');
+    }
     if (manifest) {
       const declaredSize = Number(upstream.headers.get('content-length') || 0);
-      if (declaredSize > MAX_TV_MANIFEST_BYTES) return jsonError(502, 'upstream', 'TV manifest exceeds the size limit.');
+      if (declaredSize > MAX_TV_MANIFEST_BYTES) {
+        await cancelTvUpstreamBody(upstream);
+        return jsonError(502, 'upstream', 'TV manifest exceeds the size limit.');
+      }
       const bytes = await readBoundedBody(upstream, MAX_TV_MANIFEST_BYTES);
       if (!bytes) return jsonError(502, 'upstream', 'TV manifest is empty or exceeds the size limit.');
       const rewritten = rewriteTvManifest(new TextDecoder().decode(bytes), new URL(raw), c.env, new URL(c.req.url).origin, sessionToken, session.source);
