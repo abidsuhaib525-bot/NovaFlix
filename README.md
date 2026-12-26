@@ -50,7 +50,7 @@ app_port: 7860
 
 ### 1. Prerequisites
 - **Node.js**: v18+ (Node.js 20+ recommended)
-- **Rust**: 1.80+ (only required if building the native Axum backend server)
+- **Rust**: 1.90+ (only required if building the native Axum backend server; matches the `rust-version` declared in `Cargo.toml`)
 
 ---
 
