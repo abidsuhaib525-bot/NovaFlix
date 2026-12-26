@@ -39,7 +39,6 @@ tower-http = { version = "0.6", features = [
     "trace",
     "limit",
 ] }
-tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = { version = "0.7", features = ["io"] }
 async-stream = "0.3"
 async-trait = "0.1.92"
@@ -82,8 +81,6 @@ rustls = { version = "0.23.42", default-features = false, features = [
     "ring",
     "std",
 ] }
-lru = "0.18.1"
-tempfile = "3.17.1"
 
 [lib]
 name = "moviebox_web"
