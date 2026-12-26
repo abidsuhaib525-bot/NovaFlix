@@ -98,6 +98,7 @@ describe('NovaFlix Worker API', () => {
 
   it('proxies bounded catalogs only for installed enabled addons and maps Stremio metas to frontend items', async () => {
     const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
     await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
       manifest_url: 'https://addons.example/base/manifest.json',
       name: 'Example Catalog',
@@ -148,6 +149,7 @@ describe('NovaFlix Worker API', () => {
 
   it('rejects disabled addons and does not follow catalog redirects', async () => {
     const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
     await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
       manifest_url: 'https://addons.example/manifest.json',
       name: 'Disabled Catalog',
@@ -190,6 +192,7 @@ describe('NovaFlix Worker API', () => {
 
   it('rejects addon catalog type mismatches and cancels oversized upstream bodies', async () => {
     const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
     const addon = {
       manifest_url: 'https://addons.example/manifest.json',
       name: 'Movies Only',
@@ -227,6 +230,7 @@ describe('NovaFlix Worker API', () => {
 
   it('caps addon catalog items and accepts the items response shape', async () => {
     const env = testEnv();
+    await env.NOVAFLIX_KV.put('settings:v1', JSON.stringify({ addons_enabled: true }));
     const addon = {
       manifest_url: 'https://addons.example/manifest.json',
       name: 'Example Catalog',
@@ -259,6 +263,28 @@ describe('NovaFlix Worker API', () => {
     expect(items[99]).toMatchObject({
       id: { provider: 'addons', value: 'movie:tt99' },
     });
+  });
+
+  it('blocks addon catalogs when the global addon setting is disabled', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://addons.example/manifest.json',
+      name: 'Enabled Addon',
+      version: null,
+      description: null,
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: false,
+      provides_stream: false,
+      id_prefixes: [],
+      types: ['movie'],
+    }]));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await request('/api/addons/catalog?manifest=' +
+      encodeURIComponent('https://addons.example/manifest.json') + '&type=movie&id=top', {}, env);
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not follow addon manifest redirects', async () => {
