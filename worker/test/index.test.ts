@@ -96,6 +96,22 @@ describe('NovaFlix Worker API', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('does not follow addon manifest redirects', async () => {
+    const env = testEnv();
+    const fetchMock = vi.fn(async () => new Response(null, {
+      status: 302,
+      headers: { location: 'http://127.0.0.1/private' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await request('/api/addons', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ manifest_url: 'https://addons.example/manifest.json' }),
+    }, env);
+    expect(response.status).toBe(502);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects unsafe addon manifest URLs before making an upstream request', async () => {
     const env = testEnv();
     const fetchMock = vi.fn();
