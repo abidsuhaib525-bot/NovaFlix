@@ -43,7 +43,7 @@ describe('API wire contract: providers', () => {
       available: true,
       enabled: false,
       capabilities: {
-        supports_search: false,
+        supports_search: true,
         supports_pagination: false,
         supports_series: true,
         supports_subtitles: false,
