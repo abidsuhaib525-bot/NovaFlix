@@ -101,7 +101,9 @@ jobs:
           path: worker
       - name: Commit audited dependency lockfiles
         run: |
-          if git diff --quiet -- web/package-lock.json worker/package-lock.json; then
+          # git diff ignores untracked files, which is how a newly generated
+          # package-lock.json appears on the first CI run.
+          if [ -z "$(git status --porcelain -- web/package-lock.json worker/package-lock.json)" ]; then
             echo "Dependency lockfiles are already current."
             exit 0
           fi
