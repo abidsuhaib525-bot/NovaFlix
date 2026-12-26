@@ -96,6 +96,97 @@ describe('NovaFlix Worker API', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('proxies bounded catalogs only for installed enabled addons and maps Stremio metas to frontend items', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://addons.example/base/manifest.json',
+      name: 'Example Catalog',
+      version: '1.0.0',
+      description: null,
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: true,
+      provides_stream: false,
+      id_prefixes: [],
+      types: ['movie', 'series'],
+    }]));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://addons.example/base/catalog/movie/top.json');
+      expect(init?.redirect).toBe('manual');
+      expect(init?.signal).toBeDefined();
+      return new Response(JSON.stringify({ metas: [
+        { id: 'tt1234567', type: 'movie', name: 'Example Film', releaseInfo: '2024-10-01', poster: 'https://img.example/poster.jpg' },
+        { id: 'tt7654321', type: 'movie', title: 'Second Film', year: 2020, cover: 'https://img.example/cover.jpg' },
+        { id: '', type: 'movie', name: 'Invalid row' },
+      ] }), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await request('/api/addons/catalog?manifest=' +
+      encodeURIComponent('https://addons.example/base/manifest.json') + '&type=movie&id=top', {}, env);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      {
+        id: { provider: 'addons', value: 'movie:tt1234567' },
+        title: 'Example Film',
+        media_type: 'movie',
+        year: '2024',
+        poster_url: 'https://img.example/poster.jpg',
+        season_count: null,
+      },
+      {
+        id: { provider: 'addons', value: 'movie:tt7654321' },
+        title: 'Second Film',
+        media_type: 'movie',
+        year: '2020',
+        poster_url: 'https://img.example/cover.jpg',
+        season_count: null,
+      },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects disabled addons and does not follow catalog redirects', async () => {
+    const env = testEnv();
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://addons.example/manifest.json',
+      name: 'Disabled Catalog',
+      version: null,
+      description: null,
+      enabled: false,
+      provides_catalog: true,
+      provides_meta: false,
+      provides_stream: false,
+      id_prefixes: [],
+      types: ['movie'],
+    }]));
+    const fetchMock = vi.fn(async () => new Response(null, {
+      status: 302,
+      headers: { location: 'http://127.0.0.1/private' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const disabled = await request('/api/addons/catalog?manifest=' +
+      encodeURIComponent('https://addons.example/manifest.json') + '&type=movie&id=top', {}, env);
+    expect(disabled.status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await env.NOVAFLIX_KV.put('addons:v1', JSON.stringify([{
+      manifest_url: 'https://addons.example/manifest.json',
+      name: 'Enabled Catalog',
+      version: null,
+      description: null,
+      enabled: true,
+      provides_catalog: true,
+      provides_meta: false,
+      provides_stream: false,
+      id_prefixes: [],
+      types: ['movie'],
+    }]));
+    const redirected = await request('/api/addons/catalog?manifest=' +
+      encodeURIComponent('https://addons.example/manifest.json') + '&type=movie&id=top', {}, env);
+    expect(redirected.status).toBe(502);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('does not follow addon manifest redirects', async () => {
     const env = testEnv();
     const fetchMock = vi.fn(async () => new Response(null, {
