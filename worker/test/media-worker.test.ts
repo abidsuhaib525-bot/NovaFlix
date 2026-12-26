@@ -145,6 +145,36 @@ describe('private media worker proxy', () => {
     expect(Array.from(new Uint8Array(await response.arrayBuffer()))).toEqual([1, 2, 3]);
   });
 
+  it('preserves upstream authorization failures without leaking response headers', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"unauthorized"}', {
+      status: 401,
+      headers: {
+        'content-type': 'application/json',
+        'www-authenticate': 'Bearer',
+        'set-cookie': 'media-session=secret',
+      },
+    })));
+    const response = await proxyMediaWorkerRequest(makeRequest('/api/downloads'), env, 'req-auth');
+    expect(response.status).toBe(401);
+    expect(response.headers.get('content-type')).toBe('application/json');
+    expect(response.headers.get('www-authenticate')).toBeNull();
+    expect(response.headers.get('set-cookie')).toBeNull();
+    await expect(response.json()).resolves.toMatchObject({ error: 'unauthorized' });
+  });
+
+  it('does not return an upstream body for HEAD requests', async () => {
+    const upstream = vi.fn(async () => new Response('must not be returned', {
+      status: 200, headers: { 'content-type': 'application/json', 'content-length': '20' },
+    }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await proxyMediaWorkerRequest(makeRequest('/api/downloads/task-1/file', {
+      method: 'HEAD',
+    }), env, 'req-head');
+    expect(response.status).toBe(200);
+    expect(response.body).toBeNull();
+    expect(response.headers.get('content-length')).toBe('20');
+  });
+
   it('rejects redirects and maps upstream network failures to a stable 503', async () => {
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
