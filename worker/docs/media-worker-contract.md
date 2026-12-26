@@ -74,4 +74,4 @@ The JSON task shape and status values must remain compatible with the Rust `Down
 
 ## Current status
 
-The Hono Worker currently returns 501 for the download routes. The `MEDIA_WORKER_URL` and `MEDIA_WORKER_TOKEN` bindings are only reflected as a configuration boolean in health output; no proxy is wired yet. This is intentional until the service contract and private authentication boundary are implemented and tested.
+The Hono Worker now wires the download routes to a private media-service proxy. It fails closed unless `MEDIA_WORKER_URL` is a public HTTPS origin and `MEDIA_WORKER_TOKEN` is configured; it forwards only the configured token, request ID, expected content type, and a validated single byte range. JSON control bodies are capped at 256 KiB, upstream redirects are rejected, response headers are allowlisted, and file/SSE bodies stream without buffering. The media service itself is still not deployed, so these routes return a stable 503 until the owner configures it. The proxy tests cover configuration, request validation, credential isolation, range forwarding, streaming, response-header filtering, redirects, and upstream failures.

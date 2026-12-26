@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { isAccessEmailAllowed, verifyCloudflareAccessJwt } from './access';
 import { handlePlaybackProxyRequest } from './playback-handler';
+import { proxyMediaWorkerRequest } from './media-worker';
 import { fetchFourKHdHubPage, parseFourKHdHubDetails, parseFourKHdHubReleases, searchFourKHdHub } from './fourkhdhub';
 import type { PlaybackSessionRecord } from './playback-session';
 
@@ -1833,16 +1834,16 @@ app.get('/api/addons/catalog', async (c) => {
   return c.json(items);
 });
 
-app.get('/api/downloads', () => notImplemented('Download queue'));
-app.post('/api/downloads', () => notImplemented('Download queue'));
-app.delete('/api/downloads', () => notImplemented('Download queue'));
-app.get('/api/downloads/direct', () => notImplemented('Direct media download'));
-app.get('/api/downloads/stream', () => notImplemented('Download progress stream'));
-app.get('/api/downloads/:id/file', () => notImplemented('Saved download retrieval'));
-app.post('/api/downloads/:id/pause', () => notImplemented('Download pause'));
-app.post('/api/downloads/:id/resume', () => notImplemented('Download resume'));
-app.post('/api/downloads/:id/cancel', () => notImplemented('Download cancellation'));
-app.delete('/api/downloads/:id', () => notImplemented('Download deletion'));
+app.get('/api/downloads', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.post('/api/downloads', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.delete('/api/downloads', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.get('/api/downloads/direct', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.get('/api/downloads/stream', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.get('/api/downloads/:id/file', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.post('/api/downloads/:id/pause', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.post('/api/downloads/:id/resume', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.post('/api/downloads/:id/cancel', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
+app.delete('/api/downloads/:id', (c) => proxyMediaWorkerRequest(c.req.raw, c.env, c.get('requestId')));
 
 app.post('/api/playback/session', async (c) => {
   const registry = playbackRegistryStub(c.env);
