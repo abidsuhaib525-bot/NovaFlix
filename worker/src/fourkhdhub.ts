@@ -380,7 +380,7 @@ export function extractHubCloudCandidates(
       while (remainder.length && candidates.length < 100) {
         const offset = remainder.indexOf(prefix);
         if (offset < 0) break;
-        const candidate = remainder.slice(offset).split(/["'\\s<\\\\]/, 1)[0] ?? '';
+        const candidate = remainder.slice(offset).split(/["'\s<\\]/, 1)[0] ?? '';
         add(candidate, 'PixelDrain');
         remainder = remainder.slice(offset + Math.max(candidate.length, prefix.length));
       }
