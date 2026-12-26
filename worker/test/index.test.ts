@@ -1227,7 +1227,7 @@ describe('NovaFlix Worker API', () => {
       available: true,
       enabled: true,
       capabilities: {
-        supports_search: false,
+        supports_search: true,
         supports_pagination: false,
         supports_series: true,
         supports_subtitles: false,
