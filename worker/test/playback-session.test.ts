@@ -51,6 +51,15 @@ describe('playback session Durable Object primitive', () => {
     expect(fixture.alarmAt).toBeGreaterThan(Date.now());
   });
 
+  it('rejects playback session request bodies larger than 256 KiB', async () => {
+    const fixture = makeObject();
+    const oversized = JSON.stringify({ ...sessionBody, source_label: 'x'.repeat(256 * 1024) });
+    const response = await fixture.object.fetch(new Request('https://do.internal/session', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: oversized,
+    }));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ kind: 'bad_request' });
+  });
   it('rejects unapproved sources and subtitle hosts', async () => {
     const fixture = makeObject();
     for (const body of [
